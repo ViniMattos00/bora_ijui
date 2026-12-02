@@ -1,5 +1,6 @@
 // Servidor local simples (sem dependências) para testar o app: `npm start`.
 // Mostra também o endereço na rede local para abrir no celular (mesmo Wi-Fi).
+// Com DEMO=1 (`npm run demo`, usado também pelos testes), ignora o Supabase do config.js e roda em modo demonstração.
 import http from 'node:http';
 import os from 'node:os';
 import { readFile } from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const port = Number(process.env.PORT) || 5173;
+const demo = process.env.DEMO === '1';
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -24,7 +26,10 @@ http.createServer(async (req, res) => {
   const file = normalize(join(root, path));
   if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) { res.writeHead(403).end(); return; }
   try {
-    const data = await readFile(file);
+    let data = await readFile(file);
+    if (demo && path === '/js/config.js') {
+      data = String(data).replace(/(SUPABASE_URL|SUPABASE_ANON_KEY):\s*'[^']*'/g, "$1: ''");
+    }
     res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(data);
   } catch {

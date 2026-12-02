@@ -279,3 +279,13 @@ end $$;
 drop trigger if exists requests_guard on public.requests;
 create trigger requests_guard before insert on public.requests
   for each row execute function public.requests_guard();
+
+-- ---------- permissões ----------
+-- Projetos novos do Supabase não liberam as tabelas automaticamente para a API.
+-- Só usuários logados acessam (o app sempre pede login), cada tabela só com o que o app usa;
+-- as regras de RLS acima e os gatilhos continuam decidindo linha a linha.
+grant usage on schema public to authenticated;
+grant select, insert, update on public.profiles to authenticated;
+grant select, insert, update on public.rides    to authenticated;
+grant select, insert, update on public.bookings to authenticated;
+grant select, insert, delete on public.requests to authenticated;

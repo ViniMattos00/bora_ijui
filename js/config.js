@@ -9,8 +9,8 @@
 
 export const CONFIG = {
   APP_NAME: 'Bora',
-  SUPABASE_URL: '',
-  SUPABASE_ANON_KEY: '',
+  SUPABASE_URL: 'https://porccnltqvuqbihfradt.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_3TGmXKmwsLPZ_CCbelSdhg_HPv6IdkY',
   // Mostra o botão "Entrar com Google" (precisa ativar o provedor Google no Supabase).
   GOOGLE_LOGIN: false,
 };

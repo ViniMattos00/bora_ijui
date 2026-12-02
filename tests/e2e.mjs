@@ -26,7 +26,7 @@ const browserPath = BROWSERS.find((p) => existsSync(p));
 if (!browserPath) { console.error('Nenhum Chrome/Edge encontrado. Defina BROWSER=/caminho/do/navegador'); process.exit(1); }
 
 /* ---------- servidor e navegador ---------- */
-const server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
+const server = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), DEMO: '1' }, stdio: 'ignore' });
 const profileDir = mkdtempSync(join(tmpdir(), 'bora-e2e-'));
 const browser = spawn(browserPath, [
   '--headless=new', '--remote-debugging-port=9339', `--user-data-dir=${profileDir}`,

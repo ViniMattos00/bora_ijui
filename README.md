@@ -20,6 +20,7 @@ npm start
 Abra http://localhost:5173. O terminal também mostra um endereço `http://192.168.x.x:5173` para abrir **no celular**, desde que ele esteja no mesmo Wi-Fi.
 
 Sem configuração, o app roda em **modo demonstração**: os dados ficam só no navegador, com caronas de exemplo.
+Com o Supabase configurado no `js/config.js`, use `npm run demo` para voltar a testar no modo demonstração sem mexer na configuração.
 Em **Perfil → Entrar como outra pessoa** dá para testar os dois lados (motorista e passageiro).
 
 ## Testes

@@ -28,9 +28,9 @@ async function setup() {
   `);
   await db.exec(schema);
   await db.exec(`
-    grant usage on schema public, auth to authenticated;
-    grant all on all tables in schema public to authenticated;
-    grant execute on all functions in schema public, auth to authenticated;
+    -- Tabelas: só o que o schema.sql concede (como num projeto novo do Supabase, sem liberação automática).
+    grant usage on schema auth to authenticated;
+    grant execute on all functions in schema auth to authenticated;
   `);
   for (const [k, id] of Object.entries(U)) {
     await db.query('insert into auth.users (id) values ($1)', [id]);
