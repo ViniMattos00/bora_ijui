@@ -225,3 +225,56 @@ test('RN17 "Minhas viagens" mostra o que a pessoa dirige, onde pediu lugar e seu
   assert.equal(pax.riding.length, 1);
   assert.equal(pax.requests.length, 1);
 });
+
+/* ---------- convite: motorista oferece lugar a quem pediu carona ---------- */
+
+test('RN18 motorista oferece lugar: vira convite; a pessoa aceita e fica confirmada; o pedido de carona sai da lista', async () => {
+  const id = await publish(PEOPLE.mot, { time: '18:00' });
+  const outra = await publish(PEOPLE.mot2, { time: '18:10' });
+  await as(PEOPLE.ana).createRequest({ direction: 'PI', date: D, time_from: '17:30', time_to: '18:30', notes: null });
+  await as(PEOPLE.ana).bookSeat(outra);
+  assert.equal(await as(PEOPLE.mot).offerSeat(id, PEOPLE.ana.id), 'offered');
+  const b = await bookingOf(id, PEOPLE.ana);
+  assert.equal(b.status, 'offered');
+  const accepted = (await as(PEOPLE.ana).getRide(id)).bookings.filter((x) => x.status === 'accepted');
+  assert.equal(accepted.length, 0, 'convite não ocupa lugar');
+  assert.equal(await as(PEOPLE.mot).offerSeat(id, PEOPLE.ana.id), 'offered', 'oferecer de novo só reenvia');
+  const trips = await as(PEOPLE.ana).myTrips();
+  assert.equal(trips.riding.find((x) => x.ride_id === id).status, 'offered', 'convite aparece em Viagens');
+  await as(PEOPLE.ana).answerOffer(b.id, true);
+  assert.equal((await bookingOf(id, PEOPLE.ana)).status, 'accepted');
+  assert.equal((await bookingOf(outra, PEOPLE.ana)).status, 'cancelled', 'outro pedido do mesmo horário foi liberado');
+  assert.equal((await as(PEOPLE.ana).feed({ from: D, to: D })).requests.length, 0, 'pedido de carona resolvido');
+  await assert.rejects(as(PEOPLE.ana).answerOffer(b.id, true), /não está mais valendo/);
+});
+
+test('RN19 convite: só o motorista oferece; não na própria carona, lotada ou para quem já está confirmado; quem já pediu é confirmado', async () => {
+  const id = await publish(PEOPLE.mot, { seats: 1 });
+  await assert.rejects(as(PEOPLE.beto).offerSeat(id, PEOPLE.ana.id), /Só o motorista/);
+  await assert.rejects(as(PEOPLE.mot).offerSeat(id, PEOPLE.mot.id), /é sua/);
+  const outra = await publish(PEOPLE.mot2, { time: '18:10' });
+  await as(PEOPLE.caio).bookSeat(outra);
+  await as(PEOPLE.mot2).setBookingStatus((await bookingOf(outra, PEOPLE.caio)).id, 'accepted');
+  await assert.rejects(as(PEOPLE.mot).offerSeat(id, PEOPLE.caio.id), /já confirmou lugar/);
+  await as(PEOPLE.ana).bookSeat(id);
+  assert.equal(await as(PEOPLE.mot).offerSeat(id, PEOPLE.ana.id), 'accepted', 'já tinha pedido: confirma direto');
+  await assert.rejects(as(PEOPLE.mot).offerSeat(id, PEOPLE.beto.id), /lotada/);
+});
+
+test('RN20 convite pode ser dispensado pela pessoa ou retirado pelo motorista; só quem foi convidado responde', async () => {
+  const id = await publish(PEOPLE.mot, { seats: 1 });
+  await as(PEOPLE.mot).offerSeat(id, PEOPLE.ana.id);
+  await as(PEOPLE.mot).offerSeat(id, PEOPLE.beto.id);
+  const ana = await bookingOf(id, PEOPLE.ana);
+  const beto = await bookingOf(id, PEOPLE.beto);
+  await assert.rejects(as(PEOPLE.caio).answerOffer(ana.id, true), /não está mais valendo/);
+  await assert.rejects(as(PEOPLE.ana).bookSeat(id), /já te ofereceu um lugar/);
+  await as(PEOPLE.ana).answerOffer(ana.id, false);
+  assert.equal((await bookingOf(id, PEOPLE.ana)).status, 'cancelled');
+  await assert.rejects(as(PEOPLE.beto).withdrawOffer(beto.id), /Só o motorista/);
+  await as(PEOPLE.mot).withdrawOffer(beto.id);
+  await assert.rejects(as(PEOPLE.beto).answerOffer(beto.id, true), /não está mais valendo/);
+  assert.equal(await as(PEOPLE.mot).offerSeat(id, PEOPLE.ana.id), 'offered', 'pode convidar de novo quem dispensou');
+  await as(PEOPLE.ana).answerOffer((await bookingOf(id, PEOPLE.ana)).id, true);
+  await assert.rejects(as(PEOPLE.mot).offerSeat(id, PEOPLE.beto.id), /lotada/);
+});

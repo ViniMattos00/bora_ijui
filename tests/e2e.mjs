@@ -286,7 +286,7 @@ await scenario('E07 Motorista cancela; passageira confirmada fica sabendo', asyn
   await noText('Pedir lugar');
 });
 
-await scenario('E08 Pedido de carona aparece para quem tem lugar, com WhatsApp pronto', async () => {
+await scenario('E08 Pedido de carona aparece para quem tem lugar; sem carona no dia, oferecer lugar abre o formulário e gera o convite', async () => {
   await fresh(emptyDb(), PEOPLE.ana);
   await go('#/pedir');
   await click(`[data-action="draft-set"][data-k="date"][data-v="${D2}"]`);
@@ -300,9 +300,21 @@ await scenario('E08 Pedido de carona aparece para quem tem lugar, com WhatsApp p
   await waitText('Pedido publicado!');
   await loginAs(PEOPLE.mot, `#/pedidos/IP/${D2}`);
   await waitText('entre 21:00 e 22:30');
-  const href = await js(`document.querySelector('.req a.btn.wa')?.href || ''`);
-  if (!href.startsWith('https://wa.me/5555999990003?text=')) throw new Error('link do WhatsApp: ' + href);
   await shot('e08-pedidos');
+  await click('.req [data-action="offer-seat"]');
+  await waitText('manda o convite pra Ana', 'formulário avisa do convite');
+  const pre = await js(`({ time: document.querySelector('[data-field=time]').value,
+    dirOn: !!document.querySelector('[data-action="draft-set"][data-k="dir"][data-v="IP"].on') })`);
+  if (pre.time !== '21:00' || !pre.dirOn) throw new Error('formulário preenchido com o pedido: ' + JSON.stringify(pre));
+  await type('[data-field=meeting]', 'UNIJUÍ');
+  await click('[data-action="publish-ride"]');
+  await waitText('Convite pronto!');
+  const href = await js(`document.querySelector('.share a.btn.wa')?.href || ''`);
+  if (!href.startsWith('https://wa.me/5555999990003?text=')) throw new Error('WhatsApp de quem pediu: ' + href);
+  if (!/#\/carona\/[\w-]+/.test(decodeURIComponent(href))) throw new Error('mensagem sem o link da carona: ' + decodeURIComponent(href));
+  await shot('e08-convite');
+  await js(`document.querySelector('.sheet-backdrop').click()`);
+  await waitText('Convite enviado', 'pedido marcado como convidado');
 });
 
 await scenario('E09 Segurança: nome com código malicioso é mostrado como texto', async () => {
@@ -394,6 +406,74 @@ await scenario('E15 Pedir carona: as sugestões de horário preenchem o campo at
   await click('#timeChips [data-v="12:30"]');
   if (await val('to') !== '12:30' || await val('from') !== '06:40') throw new Error('sugestão com foco no "Até" foi para o lugar errado');
   await shot('e15-horarios');
+});
+
+const askRide = (db, who, over = {}) => db.requests.push({
+  id: 'q-' + who.id, user_id: who.id, direction: 'PI', date: D2, time_from: '17:30', time_to: '18:30', notes: null,
+  created_at: new Date().toISOString(), ...over,
+});
+
+await scenario('E20 Convite: quem pediu carona vê o convite, abre o link, aceita e fica confirmado', async () => {
+  const db = dbWithRide({ bookings: [[PEOPLE.ana, 'offered']] });
+  askRide(db, PEOPLE.ana);
+  await fresh(db, PEOPLE.ana);
+  await go('#/');
+  await waitFor(`document.querySelector('.tabbar .badge')?.textContent === '1'`, 'convite conta na aba Viagens');
+  await go('#/viagens');
+  await waitText('Te ofereceram lugar');
+  await go('#/carona/r1', 700);
+  await waitText('te ofereceu um lugar');
+  await shot('e20-convite');
+  await click('[data-action="answer-offer"][data-v="yes"]');
+  await expectToast(/Lugar confirmado/);
+  await waitText('Lugar confirmado!');
+  await go('#/viagens');
+  await waitText('Confirmado');
+  await noText('Te ofereceram lugar');
+  await noText('Seus pedidos de carona');
+  await waitFor(`!document.querySelector('.tabbar .badge')`, 'sem número na aba depois de aceitar');
+});
+
+await scenario('E21 Motorista com carona no dia escolhe a carona; quem já tinha pedido lugar é confirmado; convite pode ser retirado', async () => {
+  const db = dbWithRide({ bookings: [[PEOPLE.caio, 'pending']] });
+  askRide(db, PEOPLE.beto);
+  askRide(db, PEOPLE.caio, { time_from: '18:00', time_to: null });
+  await fresh(db, PEOPLE.mot);
+  await go(`#/pedidos/PI/${D2}`);
+  await waitText('Beto Passageiro');
+  await js(`[...document.querySelectorAll('.req')].find(e => e.innerText.includes('Beto')).querySelector('[data-action="offer-seat"]').click()`);
+  await waitText('Em qual carona sua?');
+  await clickText('[data-choice]', '18:00');
+  await waitText('Convite pronto!');
+  await js(`document.querySelector('.sheet-backdrop').click()`);
+  await sleep(350);
+  // Caio já tinha pedido lugar nessa carona: oferecer confirma direto.
+  await js(`[...document.querySelectorAll('.req')].find(e => e.innerText.includes('Caio')).querySelector('[data-action="offer-seat"]').click()`);
+  await clickText('[data-choice]', '18:00');
+  await waitText('já tinha pedido lugar: confirmado');
+  await js(`document.querySelector('.sheet-backdrop').click()`);
+  await sleep(350);
+  await go('#/carona/r1', 700);
+  await waitText('Convidados');
+  await waitText('Confirmados (1/3)');
+  await click('[data-action="withdraw-offer"]');
+  await clickText('[data-choice]', 'Retirar convite');
+  await expectToast(/Convite retirado/);
+  await waitFor(`!${hasText('Convidados')}`, 'convite some da carona');
+});
+
+await scenario('E22 Convite aberto por quem ainda não entrou: depois do cadastro, abre a carona do link', async () => {
+  await fresh(dbWithRide(), null);
+  await go('#/carona/r1');
+  await waitText('Entrar com Google');
+  await click('[data-action="local-start"]');
+  await waitText('Crie seu perfil');
+  await type('input[name=name]', 'Nova Pessoa');
+  await type('input[name=phone]', '(55) 99876-5432');
+  await js(`document.querySelector('input[name=terms]').checked = true`);
+  await js(`document.querySelector('#profileForm').requestSubmit()`);
+  await waitText('Pedir lugar', 'abriu a carona do link');
+  await waitText('Praça central');
 });
 
 /* ---------- login com e-mail e senha (modo real, Supabase simulado) ---------- */

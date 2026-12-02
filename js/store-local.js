@@ -139,6 +139,26 @@ export function createLocalStore() {
     if (acceptedCount(r.id) >= r.seats) fail('Carona lotada');
     if (confirmedElsewhere(userId, r)) fail('Você já tem lugar confirmado em outra carona nesse dia e sentido');
   }
+  // Regras para o motorista oferecer (convidar) um lugar a alguém.
+  function checkCanOffer(driverId, userId, r) {
+    if (!r || r.status !== 'active') fail('Essa carona foi cancelada');
+    if (r.driver_id !== driverId) fail('Só o motorista pode oferecer lugar');
+    if (userId === driverId) fail('Essa carona é sua');
+    if (departed(r.date, r.time)) fail('Essa carona já saiu');
+    if (acceptedCount(r.id) >= r.seats) fail('Carona lotada');
+    if (confirmedElsewhere(userId, r)) fail('Essa pessoa já confirmou lugar em outra carona nesse horário');
+  }
+  // Lugar confirmado: libera os outros pedidos e convites da pessoa no mesmo dia e sentido,
+  // e tira da lista o pedido de carona dela, que já foi resolvido.
+  function confirm(b, r) {
+    b.status = 'accepted';
+    db.bookings.forEach((o) => {
+      const or = rideOf(o.ride_id);
+      if (o.id !== b.id && o.passenger_id === b.passenger_id && (o.status === 'pending' || o.status === 'offered')
+          && or && or.date === r.date && or.direction === r.direction) o.status = 'cancelled';
+    });
+    db.requests = db.requests.filter((q) => !(q.user_id === b.passenger_id && q.date === r.date && q.direction === r.direction));
+  }
 
   return {
     mode: 'local',
@@ -237,6 +257,7 @@ export function createLocalStore() {
       const existing = db.bookings.find((b) => b.ride_id === rideId && b.passenger_id === u.id);
       if (existing?.status === 'pending' || existing?.status === 'accepted') fail('Você já pediu lugar nessa carona');
       if (existing?.status === 'rejected') fail('O motorista não pôde te levar nessa carona');
+      if (existing?.status === 'offered') fail('O motorista já te ofereceu um lugar: toque em Aceitar lugar');
       checkCanBook(u.id, r);
       if (existing) Object.assign(existing, { status: 'pending', message });
       else db.bookings.push({ id: uid(), ride_id: rideId, passenger_id: u.id, status: 'pending', message, created_at: nowIso() });
@@ -255,16 +276,50 @@ export function createLocalStore() {
         if (acceptedCount(r.id) >= r.seats) fail('Carona lotada');
         if (confirmedElsewhere(b.passenger_id, r)) fail('Essa pessoa já confirmou lugar em outra carona nesse horário');
       }
-      b.status = status;
-      if (status === 'accepted') {
-        // Lugar garantido: libera os outros pedidos dela no mesmo dia e sentido.
-        db.bookings.forEach((o) => {
-          const or = rideOf(o.ride_id);
-          if (o.id !== b.id && o.passenger_id === b.passenger_id && o.status === 'pending'
-              && or && or.date === r.date && or.direction === r.direction) o.status = 'cancelled';
-        });
-        db.requests = db.requests.filter((q) => !(q.user_id === b.passenger_id && q.date === r.date && q.direction === r.direction));
-      }
+      if (status === 'accepted') confirm(b, r);
+      else b.status = status;
+      save();
+    },
+
+    // Motorista oferece um lugar a quem pediu carona (convite). Devolve o status final:
+    // 'offered' (convite enviado) ou 'accepted' (a pessoa já tinha pedido lugar e foi confirmada).
+    async offerSeat(rideId, userId) {
+      const u = need();
+      const r = rideOf(rideId);
+      const existing = db.bookings.find((b) => b.ride_id === rideId && b.passenger_id === userId);
+      if (existing && ['offered', 'accepted'].includes(existing.status) && r?.driver_id === u.id) return existing.status;
+      checkCanOffer(u.id, userId, r);
+      if (existing?.status === 'pending') confirm(existing, r);
+      else if (existing) existing.status = 'offered';
+      else db.bookings.push({ id: uid(), ride_id: rideId, passenger_id: userId, status: 'offered', message: null, created_at: nowIso() });
+      save();
+      return existing?.status || 'offered';
+    },
+
+    // Quem recebeu o convite aceita (lugar confirmado) ou dispensa.
+    async answerOffer(id, accept) {
+      const u = need();
+      const b = db.bookings.find((x) => x.id === id && x.passenger_id === u.id);
+      if (!b || b.status !== 'offered') fail('Esse convite não está mais valendo');
+      const r = rideOf(b.ride_id);
+      if (accept) {
+        if (!r || r.status !== 'active') fail('Essa carona foi cancelada');
+        if (departed(r.date, r.time)) fail('Essa carona já saiu');
+        if (acceptedCount(r.id) >= r.seats) fail('Carona lotada');
+        if (confirmedElsewhere(u.id, r)) fail('Você já tem lugar confirmado em outra carona nesse dia e sentido');
+        confirm(b, r);
+      } else b.status = 'cancelled';
+      save();
+    },
+
+    // Motorista retira um convite que ainda não foi respondido.
+    async withdrawOffer(id) {
+      const u = need();
+      const b = db.bookings.find((x) => x.id === id);
+      const r = b && rideOf(b.ride_id);
+      if (!r || r.driver_id !== u.id) fail('Só o motorista pode retirar o convite');
+      if (b.status !== 'offered') fail('Esse convite já foi respondido');
+      b.status = 'cancelled';
       save();
     },
 
@@ -272,7 +327,7 @@ export function createLocalStore() {
       const u = need();
       const b = db.bookings.find((x) => x.id === id && x.passenger_id === u.id);
       if (!b) fail('Pedido não encontrado');
-      if (!['pending', 'accepted'].includes(b.status)) fail('Esse pedido não está mais ativo');
+      if (!['pending', 'offered', 'accepted'].includes(b.status)) fail('Esse pedido não está mais ativo');
       b.status = 'cancelled';
       save();
     },

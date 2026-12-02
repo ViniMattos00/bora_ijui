@@ -155,6 +155,7 @@ export function createSupabaseStore(cfg) {
         .eq('ride_id', rideId).eq('passenger_id', u.id).maybeSingle());
       if (existing) {
         if (existing.status === 'rejected') throw new Error('O motorista não pôde te levar nessa carona');
+        if (existing.status === 'offered') throw new Error('O motorista já te ofereceu um lugar: toque em Aceitar lugar');
         if (existing.status !== 'cancelled') throw new Error('Você já pediu lugar nessa carona');
         ok(await sb.from('bookings').update({ status: 'pending', message }).eq('id', existing.id));
       } else {
@@ -164,6 +165,33 @@ export function createSupabaseStore(cfg) {
     async setBookingStatus(id, status) {
       need();
       ok(await sb.from('bookings').update({ status }).eq('id', id));
+    },
+    // Motorista oferece um lugar a quem pediu carona (convite). Devolve o status final:
+    // 'offered' (convite enviado) ou 'accepted' (a pessoa já tinha pedido lugar e foi confirmada).
+    async offerSeat(rideId, userId) {
+      need();
+      const existing = ok(await sb.from('bookings').select('id, status')
+        .eq('ride_id', rideId).eq('passenger_id', userId).maybeSingle());
+      if (!existing) {
+        ok(await sb.from('bookings').insert({ ride_id: rideId, passenger_id: userId, status: 'offered' }));
+        return 'offered';
+      }
+      if (existing.status === 'offered' || existing.status === 'accepted') return existing.status;
+      const status = existing.status === 'pending' ? 'accepted' : 'offered';
+      ok(await sb.from('bookings').update({ status }).eq('id', existing.id));
+      return status;
+    },
+    // Quem recebeu o convite aceita (lugar confirmado) ou dispensa.
+    async answerOffer(id, accept) {
+      const u = need();
+      const b = ok(await sb.from('bookings').select('id, status').eq('id', id).eq('passenger_id', u.id).maybeSingle());
+      if (!b || b.status !== 'offered') throw new Error('Esse convite não está mais valendo');
+      ok(await sb.from('bookings').update({ status: accept ? 'accepted' : 'cancelled' }).eq('id', id));
+    },
+    // Motorista retira um convite que ainda não foi respondido.
+    async withdrawOffer(id) {
+      need();
+      ok(await sb.from('bookings').update({ status: 'cancelled' }).eq('id', id).eq('status', 'offered'));
     },
     async cancelBooking(id) {
       need();

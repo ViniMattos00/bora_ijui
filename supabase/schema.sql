@@ -38,12 +38,17 @@ create table if not exists public.bookings (
   id           uuid primary key default gen_random_uuid(),
   ride_id      uuid not null references public.rides(id) on delete cascade,
   passenger_id uuid not null references public.profiles(id) on delete cascade,
-  status       text not null default 'pending' check (status in ('pending', 'accepted', 'rejected', 'cancelled')),
+  -- pending: passageiro pediu lugar · offered: motorista ofereceu o lugar (convite) · accepted: lugar confirmado
+  status       text not null default 'pending' check (status in ('pending', 'offered', 'accepted', 'rejected', 'cancelled')),
   message      text check (char_length(message) <= 200),
   created_at   timestamptz not null default now(),
   unique (ride_id, passenger_id)
 );
 create index if not exists bookings_passenger_idx on public.bookings (passenger_id);
+-- Bancos criados antes do convite (status 'offered'): atualiza a regra de status.
+alter table public.bookings drop constraint if exists bookings_status_check;
+alter table public.bookings add constraint bookings_status_check
+  check (status in ('pending', 'offered', 'accepted', 'rejected', 'cancelled'));
 
 create table if not exists public.requests (
   id         uuid primary key default gen_random_uuid(),
@@ -96,11 +101,18 @@ create policy "motorista altera a própria carona" on public.rides
 
 drop policy if exists "reservas visíveis para usuários logados" on public.bookings;
 drop policy if exists "passageiro pede lugar" on public.bookings;
+drop policy if exists "motorista oferece lugar" on public.bookings;
 drop policy if exists "passageiro ou motorista atualizam a reserva" on public.bookings;
 create policy "reservas visíveis para usuários logados" on public.bookings
   for select to authenticated using (true);
 create policy "passageiro pede lugar" on public.bookings
   for insert to authenticated with check (passenger_id = auth.uid() and status = 'pending');
+-- Convite: o motorista oferece um lugar da própria carona a quem pediu carona.
+create policy "motorista oferece lugar" on public.bookings
+  for insert to authenticated with check (
+    status = 'offered'
+    and exists (select 1 from public.rides r where r.id = ride_id and r.driver_id = auth.uid())
+  );
 create policy "passageiro ou motorista atualizam a reserva" on public.bookings
   for update to authenticated using (
     passenger_id = auth.uid()
@@ -175,10 +187,35 @@ begin
   end if;
 end $$;
 
+-- Valida se o motorista pode oferecer (convidar) um lugar da carona a uma pessoa.
+create or replace function public.check_can_offer(p_ride uuid, p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r public.rides; taken int;
+begin
+  select * into r from public.rides where id = p_ride;
+  if not found or r.status <> 'active' then raise exception 'Essa carona foi cancelada'; end if;
+  if r.driver_id is distinct from auth.uid() then raise exception 'Só o motorista pode oferecer lugar'; end if;
+  if r.driver_id = p_user then raise exception 'Essa carona é sua'; end if;
+  if public.ride_departed(r.date, r.time) then raise exception 'Essa carona já saiu'; end if;
+  select count(*) into taken from public.bookings where ride_id = p_ride and status = 'accepted';
+  if taken >= r.seats then raise exception 'Carona lotada'; end if;
+  if exists (
+    select 1 from public.bookings b join public.rides o on o.id = b.ride_id
+     where b.passenger_id = p_user and b.status = 'accepted' and b.ride_id <> p_ride
+       and o.status = 'active' and o.date = r.date and o.direction = r.direction
+  ) then
+    raise exception 'Essa pessoa já confirmou lugar em outra carona nesse horário';
+  end if;
+end $$;
+
 create or replace function public.bookings_insert_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  perform public.check_can_book(new.ride_id, new.passenger_id);
+  if new.status = 'offered' then
+    perform public.check_can_offer(new.ride_id, new.passenger_id);
+  else
+    perform public.check_can_book(new.ride_id, new.passenger_id);
+  end if;
   return new;
 end $$;
 
@@ -186,8 +223,9 @@ drop trigger if exists bookings_insert_guard on public.bookings;
 create trigger bookings_insert_guard before insert on public.bookings
   for each row execute function public.bookings_insert_guard();
 
--- Passageiro: cancela (pendente ou confirmado) ou pede de novo depois de cancelar.
--- Motorista: só responde pedidos pendentes (aceitar/recusar), sem passar do número de lugares.
+-- Passageiro: cancela (pendente, convite ou confirmado), aceita um convite, ou pede de novo depois de cancelar.
+-- Motorista: responde pedidos pendentes (aceitar/recusar), sem passar do número de lugares;
+-- convida de novo quem tinha cancelado ou sido recusado; retira um convite ainda não respondido.
 create or replace function public.bookings_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
@@ -203,6 +241,14 @@ begin
   select * into r from public.rides where id = new.ride_id for update; -- trava: evita aceitar dois ao mesmo tempo
 
   if auth.uid() = r.driver_id then
+    if new.status = 'cancelled' and old.status = 'offered' then
+      return new; -- retira o convite
+    end if;
+    if new.status = 'offered' then
+      if old.status not in ('cancelled', 'rejected') then raise exception 'Essa pessoa já está nessa carona'; end if;
+      perform public.check_can_offer(new.ride_id, new.passenger_id);
+      return new;
+    end if;
     if old.status <> 'pending' then raise exception 'Esse pedido já foi respondido ou cancelado'; end if;
     if new.status not in ('accepted', 'rejected') then raise exception 'Ação inválida'; end if;
     if new.status = 'accepted' then
@@ -219,7 +265,20 @@ begin
     end if;
   elsif auth.uid() = old.passenger_id then
     if new.status = 'cancelled' then
-      if old.status not in ('pending', 'accepted') then raise exception 'Esse pedido não está mais ativo'; end if;
+      if old.status not in ('pending', 'offered', 'accepted') then raise exception 'Esse pedido não está mais ativo'; end if;
+    elsif new.status = 'accepted' and old.status = 'offered' then
+      -- Aceita o convite do motorista.
+      if r.status <> 'active' then raise exception 'Essa carona foi cancelada'; end if;
+      if public.ride_departed(r.date, r.time) then raise exception 'Essa carona já saiu'; end if;
+      select count(*) into taken from public.bookings where ride_id = new.ride_id and status = 'accepted';
+      if taken >= r.seats then raise exception 'Carona lotada'; end if;
+      if exists (
+        select 1 from public.bookings b join public.rides o on o.id = b.ride_id
+         where b.passenger_id = new.passenger_id and b.status = 'accepted' and b.ride_id <> new.ride_id
+           and o.status = 'active' and o.date = r.date and o.direction = r.direction
+      ) then
+        raise exception 'Você já tem lugar confirmado em outra carona nesse dia e sentido';
+      end if;
     elsif new.status = 'pending' and old.status = 'cancelled' then
       perform public.check_can_book(new.ride_id, new.passenger_id);
     elsif new.status = 'pending' and old.status = 'rejected' then
@@ -237,7 +296,7 @@ drop trigger if exists bookings_guard on public.bookings;
 create trigger bookings_guard before update on public.bookings
   for each row execute function public.bookings_guard();
 
--- Lugar confirmado: cancela os outros pedidos pendentes da pessoa no mesmo dia e sentido
+-- Lugar confirmado: cancela os outros pedidos pendentes e convites da pessoa no mesmo dia e sentido
 -- e remove o pedido de carona dela, que já foi resolvido.
 create or replace function public.bookings_after_accept() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -248,7 +307,7 @@ begin
     update public.bookings b set status = 'cancelled'
       from public.rides o
      where o.id = b.ride_id and b.passenger_id = new.passenger_id and b.id <> new.id
-       and b.status = 'pending' and o.date = r.date and o.direction = r.direction;
+       and b.status in ('pending', 'offered') and o.date = r.date and o.direction = r.direction;
     delete from public.requests
      where user_id = new.passenger_id and date = r.date and direction = r.direction;
   end if;

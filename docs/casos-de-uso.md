@@ -29,7 +29,8 @@ Uma mesma pessoa pode ser motorista num dia e passageira no outro.
 | UC07 | Acompanhar viagens | Todos | Vê as próximas viagens, o status de cada pedido e as novidades |
 | UC08 | Desistir do lugar | Passageiro | Cancela o pedido ou o lugar confirmado, e o lugar volta a ficar livre |
 | UC09 | Cancelar carona | Motorista | Cancela uma carona (ou as próximas de uma carona repetida); os passageiros ficam sabendo |
-| UC10 | Pedir carona sem carona disponível | Passageiro | Publica "preciso ir entre 21h e 22h30"; quem tiver lugar chama no WhatsApp |
+| UC10 | Pedir carona sem carona disponível | Passageiro | Publica "preciso ir entre 21h e 22h30"; quem tiver lugar manda um convite |
+| UC12 | Oferecer lugar a um pedido (convite) | Motorista | Escolhe uma carona sua do dia (ou publica uma já preenchida) e manda pelo WhatsApp um link; a pessoa toca em **Aceitar lugar** e fica confirmada |
 | UC11 | Combinar detalhes | Todos | Botões abrem o WhatsApp da outra pessoa com uma mensagem já escrita |
 
 ### Fluxo principal: a carona acontecendo
@@ -98,7 +99,16 @@ Formato: *Como… quero… para…*, seguido dos critérios de aceite (o que pre
 - Informo dia, sentido e um intervalo de horário; o horário final não pode ser antes do inicial.
 - As sugestões de horário preenchem o campo que estou editando ("A partir de" ou "Até"). → **E15**
 - Um pedido por pessoa, dia e sentido; só eu removo o meu.
-- Quem tem lugar toca em "Tenho lugar" e abre meu WhatsApp com a mensagem pronta. → **RN16, E08**
+- Quem tem lugar toca em "Oferecer lugar" e me manda um convite pelo WhatsApp (H14). → **RN16, E08**
+
+**H14 · Convite de carona.** Como motorista, quero oferecer um lugar a quem pediu carona e que a pessoa aceite pelo link da mensagem, para a carona ficar combinada no app e não só na conversa.
+- "Oferecer lugar" mostra minhas caronas do mesmo dia e sentido; sem nenhuma, abre "Oferecer carona" já com sentido, dia e horário do pedido.
+- A mensagem do WhatsApp vai para a pessoa, com o link da carona; o pedido fica marcado como "Convite enviado".
+- Quem recebe vê o convite na aba Viagens (com número na aba) e, pelo link, toca em **Aceitar lugar** ou **Não preciso mais**.
+- O convite não ocupa lugar até ser aceito; ao aceitar valem as mesmas regras de confirmação (lotação, um lugar por horário) e o pedido de carona sai da lista.
+- Se a pessoa já tinha pedido lugar naquela carona, oferecer confirma na hora.
+- O motorista pode retirar um convite ainda não respondido.
+- Quem abre o link sem estar logado entra (ou cria a conta) e cai direto na carona. → **RN18 a RN20, E08, E20 a E22**
 
 **H13 · Confiança e privacidade.** Como estudante, quero ver nome, curso e foto de quem vai comigo, e que meu número não fique exposto na tela.
 - Nome, curso e instituição aparecem nos cartões; o número só é usado pelos botões do WhatsApp.
@@ -128,6 +138,9 @@ Cada regra vale nos dois modos: no demonstração (`js/store-local.js` e `js/rul
 | RN15 | Não se pede lugar em carona que já saiu | ✔ | ✔ |
 | RN16 | Pedido de carona: horário coerente, não no passado, um por pessoa/dia/sentido, só o dono remove | ✔ | ✔ |
 | RN17 | "Minhas viagens" reúne o que a pessoa dirige, onde pediu lugar e seus pedidos | ✔ | (consulta) |
+| RN18 | Convite: o motorista oferece um lugar a uma pessoa; não ocupa lugar até ela aceitar; ao aceitar, valem as regras de confirmação (RN11) | ✔ | ✔ |
+| RN19 | Só o motorista da carona convida; não na própria carona, nem lotada, nem para quem já está confirmado no horário; quem já tinha pedido lugar é confirmado na hora | ✔ | ✔ |
+| RN20 | A pessoa dispensa o convite ou o motorista o retira; só quem foi convidado aceita; dá para convidar de novo | ✔ | ✔ |
 
 ## 5. Cenários de ponta a ponta (navegador, celular de 360 px)
 
@@ -140,7 +153,7 @@ Cada regra vale nos dois modos: no demonstração (`js/store-local.js` e `js/rul
 | E05 | Oferecer: avisos de horário e ponto de saída; repetição cria 4 caronas; mensagem do grupo com link | ✔ |
 | E06 | Segunda carona no mesmo horário é bloqueada com mensagem clara | ✔ |
 | E07 | Motorista cancela avisando quantos estão confirmados; a passageira vê "Cancelada" e as opções | ✔ |
-| E08 | Pedido de carona com horário errado é bloqueado; publicado, aparece para o motorista com WhatsApp pronto | ✔ |
+| E08 | Pedido de carona com horário errado é bloqueado; publicado, aparece para o motorista; "Oferecer lugar" sem carona no dia abre o formulário preenchido e gera o convite para o WhatsApp da pessoa | ✔ |
 | E09 | Nome com código malicioso aparece como texto e não executa | ✔ |
 | E10 | Link de carona inexistente mostra aviso amigável | ✔ |
 | E11 | Caronas, Pedidos, Viagens, Perfil e Pedir cabem em 360 px sem rolar para o lado | ✔ |
@@ -152,6 +165,9 @@ Cada regra vale nos dois modos: no demonstração (`js/store-local.js` e `js/rul
 | E17 | Entrar: senha errada avisa e mantém o e-mail; senha certa vai ao início; sair volta ao login | ✔ |
 | E18 | Esqueci minha senha: envia o link; o link abre "Crie uma senha nova"; a senha nova passa a valer | ✔ |
 | E19 | Com confirmação de e-mail ligada: avisa para abrir o link; antes disso não entra; e-mail repetido avisa | ✔ |
+| E20 | Convite: conta na aba Viagens; o link abre a carona com "Aceitar lugar"; aceito, fica confirmado e o pedido de carona some | ✔ |
+| E21 | Motorista com carona no dia escolhe qual; quem já tinha pedido lugar é confirmado; convite pode ser retirado | ✔ |
+| E22 | Link do convite aberto por quem não entrou: depois do cadastro, abre a carona do link | ✔ |
 
 Todos os cenários também falham se aparecer qualquer erro no console do navegador.
 

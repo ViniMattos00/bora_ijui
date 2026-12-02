@@ -54,6 +54,7 @@ const reqOver = (q) => departed(q.date, q.time_to || q.time_from);
 
 const accepted = (r) => (r.bookings || []).filter((b) => b.status === 'accepted');
 const pendings = (r) => (r.bookings || []).filter((b) => b.status === 'pending');
+const invitesOf = (r) => (r.bookings || []).filter((b) => b.status === 'offered');
 const seatsLeft = (r) => Math.max(0, r.seats - accepted(r).length);
 
 const firstName = (n) => (n || '').trim().split(/\s+/)[0] || '';
@@ -229,6 +230,7 @@ let draft = null;
 let navigated = false;
 let afterNav = null; // algo para abrir depois da próxima navegação (ex.: sheet de compartilhar)
 let currentRide = null; // sheet de detalhes aberto
+let offerFor = null; // pedido de carona que o próximo "Oferecer carona" vai atender (convite)
 let installPrompt = null;
 
 const me = () => api.getUser();
@@ -248,13 +250,21 @@ async function loadFeed() {
 const SEEN_KEY = 'bora_seen';
 const seenMap = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); } catch { return {}; } };
 const newsSig = (b) => (b.ride.status === 'cancelled' ? 'ride-cancelled' : b.status);
-const isNews = (b, seen) => newsSig(b) !== 'pending' && seen[b.id] !== newsSig(b);
+const isNews = (b, seen) => !['pending', 'offered'].includes(newsSig(b)) && seen[b.id] !== newsSig(b);
+// Convites de carona esperando a minha resposta (contam no número da aba até eu responder).
+const openInvites = (t) => (t?.riding || []).filter((b) => b.status === 'offered' && b.ride.status === 'active' && !rideOver(b.ride));
 function badgeCount(t) {
   if (!t) return 0;
   const seen = seenMap();
   const pend = t.driving.filter((r) => !rideOver(r)).reduce((n, r) => n + pendings(r).length, 0);
   const news = t.riding.filter((b) => !rideOver(b.ride) && isNews(b, seen)).length;
-  return pend + news;
+  return pend + news + openInvites(t).length;
+}
+// Eu mesmo aceitei o convite: não precisa aparecer como novidade.
+function markSeen(id, sig) {
+  const seen = seenMap();
+  seen[id] = sig;
+  localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
 }
 // Marca as novidades como vistas, mas mantém o destaque enquanto a pessoa está na tela.
 function takeNews(t) {
@@ -328,6 +338,7 @@ function filterBar(kind) {
 function statusTag(status) {
   return {
     pending: '<span class="tag amber">Aguardando</span>',
+    offered: '<span class="tag amber">Convite</span>',
     accepted: '<span class="tag brand">Confirmado</span>',
     rejected: '<span class="tag muted">Recusado</span>',
   }[status] || '';
@@ -368,16 +379,26 @@ function rideCard(r) {
 
 const reqWindow = (q) => (q.time_to ? `entre ${q.time_from} e ${q.time_to}` : `por volta das ${q.time_from}`);
 
+// Convite que eu (motorista) já mandei para quem fez este pedido, numa carona minha do mesmo dia e sentido.
+function myInviteFor(q) {
+  for (const r of state.trips?.driving || []) {
+    if (r.date !== q.date || r.direction !== q.direction) continue;
+    const b = (r.bookings || []).find((x) => x.passenger_id === q.user_id && x.status === 'offered');
+    if (b) return { r, b };
+  }
+  return null;
+}
+
 function reqCard(q) {
   const u = me();
   const d = DIRS[q.direction];
   const mine = q.user_id === u.id;
-  const msg = `Oi, ${firstName(q.user?.name)}! Vi teu pedido no ${APP}: vou de ${d.from} pra ${d.to} ${dayLabel(q.date).toLowerCase()} (${dateShort(q.date)}) e tenho lugar. Bora?`;
+  const invited = !mine && myInviteFor(q);
   return `<article class="card req">
     <div class="req-top">
       ${avatar(q.user, 44)}
       <div class="who"><b>${esc(q.user?.name)}</b><small>${esc(courseLine(q.user))}</small></div>
-      ${mine ? '<span class="tag brand">Seu pedido</span>' : ''}
+      ${mine ? '<span class="tag brand">Seu pedido</span>' : invited ? '<span class="tag amber">Convite enviado</span>' : ''}
     </div>
     <p class="req-line">${icon('clock')}<span>Precisa ir de ${d.from} → ${d.to} <b>${esc(reqWindow(q))}</b></span></p>
     ${q.notes ? `<p class="req-notes">“${esc(q.notes)}”</p>` : ''}
@@ -385,7 +406,10 @@ function reqCard(q) {
       ${mine
         ? `<button class="btn ghost sm" data-action="del-request" data-id="${esc(q.id)}">${icon('trash')} Remover</button>
            <button class="btn soft sm" data-action="share-request" data-id="${esc(q.id)}">${icon('share')} Divulgar</button>`
-        : `<a class="btn wa sm" href="${esc(waLink(q.user?.phone, msg))}" target="_blank" rel="noopener">${icon('chat')} Tenho lugar</a>`}
+        : invited
+          ? `<button class="btn soft sm" data-action="open-ride" data-id="${esc(invited.r.id)}">Ver carona</button>
+             <button class="btn wa sm" data-action="offer-seat" data-id="${esc(q.id)}">${icon('chat')} Reenviar convite</button>`
+          : `<button class="btn primary sm" data-action="offer-seat" data-id="${esc(q.id)}">${icon('car')} Oferecer lugar</button>`}
     </div>
   </article>`;
 }
@@ -398,7 +422,7 @@ function emptyFeed(kind) {
     return `<div class="empty">
       <div class="empty-art">🚗</div>
       <h3>Nenhuma carona ${d.from} → ${d.to} ${esc(whenTxt)} por enquanto</h3>
-      <p>Publique um pedido: quem tiver lugar no seu horário te chama no WhatsApp.</p>
+      <p>Publique um pedido: quem tiver lugar no seu horário te manda um convite pelo WhatsApp.</p>
       <button class="btn primary" data-action="go-request">${icon('hand')} Pedir carona</button>
     </div>`;
   }
@@ -484,6 +508,7 @@ function rideDetail(r) {
   const left = seatsLeft(r);
   const acc = accepted(r);
   const pend = pendings(r);
+  const inv = invitesOf(r);
   const myB = (r.bookings || []).find((b) => b.passenger_id === u.id && b.status !== 'cancelled');
   const when = `${dayLabel(r.date).toLowerCase()} (${dateShort(r.date)}) às ${r.time}`;
   const toDriver = (extra) => waLink(r.driver?.phone, `Oi, ${firstName(r.driver?.name)}! ${extra} Carona ${d.from} → ${d.to} ${when}.`);
@@ -511,6 +536,16 @@ function rideDetail(r) {
           <a class="icon-btn wa" href="${esc(waLink(b.passenger?.phone, `Oi, ${firstName(b.passenger?.name)}! Teu lugar na carona ${d.from} → ${d.to} ${when} tá confirmado 🚗`))}" target="_blank" rel="noopener" aria-label="WhatsApp">${icon('chat')}</a>
         </div>`).join('')
       : '<p class="hint">Ninguém confirmado ainda. Divulgue no grupo!</p>');
+    if (inv.length) {
+      people += `<h4 class="sec">Convidados <span class="count">${inv.length}</span></h4>` +
+        inv.map((b) => `<div class="person">
+          ${avatar(b.passenger, 44)}
+          <div class="who"><b>${esc(b.passenger?.name)}</b><small>Ainda não respondeu o convite</small></div>
+          <div class="pend-actions">
+            <button class="round no" data-action="withdraw-offer" data-id="${esc(b.id)}" aria-label="Retirar convite">${icon('x')}</button>
+            <a class="icon-btn wa" href="${esc(waLink(b.passenger?.phone, inviteText(r, b.passenger)))}" target="_blank" rel="noopener" aria-label="Reenviar convite no WhatsApp">${icon('chat')}</a>
+          </div></div>`).join('');
+    }
   } else if (acc.length) {
     people = `<h4 class="sec">Quem vai junto</h4><div class="pax">${acc.map((b) =>
       `<div class="pax-item">${avatar(b.passenger, 44)}<span>${esc(firstName(b.passenger?.name))}</span></div>`).join('')}</div>`;
@@ -528,6 +563,14 @@ function rideDetail(r) {
   } else if (mine) {
     actions = `<button class="btn wa block lg" data-action="share-ride" data-id="${esc(r.id)}">${icon('share')} Divulgar no grupo</button>
       <button class="btn danger-ghost block" data-action="cancel-ride" data-id="${esc(r.id)}">Cancelar carona</button>`;
+  } else if (myB?.status === 'offered') {
+    banner = `<div class="banner wait"><span class="em">🎟️</span><div><b>${esc(firstName(r.driver?.name))} te ofereceu um lugar</b><small>${left_
+      ? 'Essa carona já saiu.'
+      : 'Aceite para garantir o lugar. Se não precisar mais, avise.'}</small></div></div>`;
+    actions = left_ ? `<button class="btn soft block" data-action="go-request">${icon('hand')} Pedir carona em outro horário</button>`
+      : `<button class="btn primary block lg" data-action="answer-offer" data-id="${esc(myB.id)}" data-v="yes" ${left === 0 ? 'disabled' : ''}>${left === 0 ? 'Carona lotada' : `Aceitar lugar · ${money(r.price)}`}</button>
+      <a class="btn ghost block" href="${esc(toDriver('Vi teu convite no ' + APP + '.'))}" target="_blank" rel="noopener">${icon('chat')} Falar com ${esc(firstName(r.driver?.name))}</a>
+      <button class="btn danger-ghost block" data-action="answer-offer" data-id="${esc(myB.id)}" data-v="no">Não preciso mais</button>`;
   } else if (myB?.status === 'pending') {
     banner = `<div class="banner wait"><span class="em">⏳</span><div><b>Pedido enviado</b><small>Aguardando ${esc(firstName(r.driver?.name))} confirmar. Dê um toque no WhatsApp pra agilizar.</small></div></div>`;
     actions = `<a class="btn wa block lg" href="${esc(toDriver('Pedi um lugar na tua carona pelo ' + APP + '.'))}" target="_blank" rel="noopener">${icon('chat')} Avisar no WhatsApp</a>
@@ -609,15 +652,32 @@ function requestShareText(q) {
   ].filter((x) => x !== null).join('\n');
 }
 
+// Mensagem do motorista para quem pediu carona: o link abre a carona com o botão "Aceitar lugar".
+function inviteText(r, person, confirmed = false) {
+  const d = DIRS[r.direction];
+  const when = `${dayLabel(r.date).toLowerCase()} (${dateShort(r.date)}) às ${r.time}`;
+  const price = Number(r.price) > 0 ? ` (${money(r.price)}, pra dividir o combustível)` : '';
+  if (confirmed) {
+    return `Oi, ${firstName(person?.name)}! Teu lugar na minha carona ${d.from} → ${d.to} ${when} tá confirmado 🚗 Saída: ${r.meeting_point}.\n\nDetalhes no ${APP} 👉 ${appUrl('carona/' + r.id)}`;
+  }
+  return [
+    `Oi, ${firstName(person?.name)}! Vi teu pedido no ${APP} 🙌`,
+    `Vou de ${d.from} pra ${d.to} ${when}, saindo de ${r.meeting_point}, e tenho lugar pra ti${price}.`,
+    '',
+    `Toca aqui pra aceitar 👉 ${appUrl('carona/' + r.id)}`,
+  ].join('\n');
+}
+
 const waFormat = (t) => esc(t).replace(/\*(.+?)\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
 
-function shareSheet({ title, subtitle, text, success = false }) {
+// Prévia da mensagem e botão do WhatsApp. Sem `phone`, vai para o grupo (a pessoa escolhe a conversa).
+function shareSheet({ title, subtitle, text, success = false, phone = null, cta = 'Enviar no grupo do WhatsApp' }) {
   openSheet(`<div class="share">
     ${success ? `<div class="share-ok">${icon('check')}</div>` : ''}
     <h3>${esc(title)}</h3>
     <p class="muted">${esc(subtitle)}</p>
     <div class="wa-preview"><div class="bubble">${waFormat(text)}</div></div>
-    <a class="btn wa block lg" href="${esc(waShare(text))}" target="_blank" rel="noopener">${icon('chat')} Enviar no grupo do WhatsApp</a>
+    <a class="btn wa block lg" href="${esc(phone ? waLink(phone, text) : waShare(text))}" target="_blank" rel="noopener">${icon('chat')} ${esc(cta)}</a>
     <div class="row2">
       <button class="btn soft" data-action="copy" data-text="${esc(text)}">${icon('copy')} Copiar texto</button>
       ${navigator.share ? `<button class="btn soft" data-action="native-share" data-text="${esc(text)}">${icon('share')} Outros apps</button>` : ''}
@@ -740,6 +800,7 @@ function paintOffer() {
   paint(`
     <div class="topbar"><button class="icon-btn" data-action="back" aria-label="Fechar">${icon('x')}</button><h1>Oferecer carona</h1><span></span></div>
     <form class="form" id="offerForm" novalidate>
+      ${dr.forRequest ? `<div class="intro">${icon('chat')}<p>Depois de publicar, você manda o convite pra <b>${esc(firstName(dr.forRequest.user?.name))}</b> no WhatsApp. É só tocar no link e aceitar.</p></div>` : ''}
       <section class="fcard"><h3>Para onde você vai?</h3>${dirToggle(dr)}</section>
 
       <section class="fcard">
@@ -790,7 +851,7 @@ function paintRequestForm() {
   paint(`
     <div class="topbar"><button class="icon-btn" data-action="back" aria-label="Fechar">${icon('x')}</button><h1>Pedir carona</h1><span></span></div>
     <form class="form" id="reqForm" novalidate>
-      <div class="intro">${icon('hand')}<p>Seu pedido aparece na aba <b>Pedidos</b>. Quem tiver lugar no seu horário te chama no WhatsApp.</p></div>
+      <div class="intro">${icon('hand')}<p>Seu pedido aparece na aba <b>Pedidos</b>. Quem tiver lugar no seu horário te manda um convite pelo WhatsApp: é só tocar no link e aceitar.</p></div>
       <section class="fcard"><h3>Para onde você vai?</h3>${dirToggle(dr)}</section>
       <section class="fcard">
         <h3>Quando?</h3>
@@ -814,7 +875,15 @@ function paintRequestForm() {
 
 const paintDraft = () => (draft?.kind === 'offer' ? paintOffer() : paintRequestForm());
 
-function renderOffer() { view = 'offer'; draft = newOfferDraft(); paintOffer(); }
+function renderOffer() {
+  view = 'offer';
+  draft = newOfferDraft();
+  // Veio do "Oferecer lugar" de um pedido: já preenche sentido, dia e horário do pedido.
+  const q = offerFor;
+  offerFor = null;
+  if (q) Object.assign(draft, { forRequest: q, dir: q.direction, date: q.date, time: q.time_from, weekdays: [parseYmd(q.date).getDay()] });
+  paintOffer();
+}
 function renderRequestForm() { view = 'request'; draft = newReqDraft(); paintRequestForm(); }
 
 async function publishRide() {
@@ -834,6 +903,13 @@ async function publishRide() {
   rememberOffer(dr);
   vibrate(30);
   setDir(dr.dir); state.date = dates[0];
+  const q = dr.forRequest;
+  if (q && q.direction === dr.dir && q.date === dates[0]) {
+    // Carona criada para atender um pedido: em vez da mensagem do grupo, o convite para a pessoa.
+    afterNav = () => sendOffer(ids[0], q).catch((e) => toast(e.message, 'err'));
+    location.replace('#/pedidos');
+    return;
+  }
   const ride = await api.getRide(ids[0]);
   afterNav = () => shareSheet({
     success: true,
@@ -862,6 +938,31 @@ async function publishRequest() {
   location.replace('#/pedidos');
 }
 
+/* ============================== convite (motorista oferece lugar a um pedido) ============================== */
+
+const findRequest = (id) =>
+  [...(state.feed?.requests || []), ...(state.trips?.requests || [])].find((x) => x.id === id);
+
+// Cria (ou reaproveita) o convite e mostra a mensagem pronta para mandar à pessoa no WhatsApp.
+async function sendOffer(rideId, q) {
+  const status = await api.offerSeat(rideId, q.user_id);
+  const r = await api.getRide(rideId);
+  vibrate(25);
+  const name = firstName(q.user?.name);
+  const confirmed = status === 'accepted';
+  shareSheet({
+    success: true,
+    title: confirmed ? `${name} já tinha pedido lugar: confirmado!` : 'Convite pronto!',
+    subtitle: confirmed
+      ? `Avise ${name} pelo WhatsApp.`
+      : `Mande pra ${name} no WhatsApp. Pelo link, é só tocar em "Aceitar lugar".`,
+    text: inviteText(r, q.user, confirmed),
+    phone: q.user?.phone,
+    cta: `Enviar pra ${name}`,
+  });
+  refresh();
+}
+
 /* ============================== minhas viagens ============================== */
 
 function tripCard({ kind, r, b }) {
@@ -869,9 +970,10 @@ function tripCard({ kind, r, b }) {
   const d = DIRS[r.direction];
   const acc = accepted(r).length;
   const pend = pendings(r).length;
+  const inv = invitesOf(r).length;
   const cancelled = r.status === 'cancelled';
   const sub = kind === 'drive'
-    ? `Você dirige · ${acc}/${r.seats} confirmados${pend ? ` · <span class="amber-t">${pend} ${pend > 1 ? 'pedidos' : 'pedido'}</span>` : ''}`
+    ? `Você dirige · ${acc}/${r.seats} confirmados${pend ? ` · <span class="amber-t">${pend} ${pend > 1 ? 'pedidos' : 'pedido'}</span>` : ''}${inv ? ` · ${inv} ${inv > 1 ? 'convites' : 'convite'}` : ''}`
     : cancelled
       ? `${esc(firstName(r.driver?.name))} cancelou esta carona`
       : `Com ${esc(firstName(r.driver?.name))} · saída: ${esc(r.meeting_point)}`;
@@ -899,6 +1001,21 @@ function pendingCard({ r, b }) {
   </div>`;
 }
 
+function inviteCard(b) {
+  const r = b.ride;
+  const d = DIRS[r.direction];
+  return `<div class="card pend">
+    ${avatar(r.driver, 46)}
+    <div class="who" data-action="open-ride" data-id="${esc(r.id)}" tabindex="0" role="button"><b>${esc(r.driver?.name)}</b>
+      <small>${esc(dayLabel(r.date))} ${esc(r.time)} · ${d.from} → ${d.to}</small>
+      <small>Saída: ${esc(r.meeting_point)} · ${money(r.price)}</small></div>
+    <div class="pend-actions">
+      <button class="round no" data-action="answer-offer" data-id="${esc(b.id)}" data-v="no" aria-label="Não preciso mais">${icon('x')}</button>
+      <button class="round yes" data-action="answer-offer" data-id="${esc(b.id)}" data-v="yes" aria-label="Aceitar lugar" ${seatsLeft(r) === 0 ? 'disabled' : ''}>${icon('check')}</button>
+    </div>
+  </div>`;
+}
+
 function paintTrips() {
   const t = state.trips;
   if (!t) {
@@ -909,14 +1026,17 @@ function paintTrips() {
   const pend = driving.flatMap((r) => pendings(r).map((b) => ({ r, b })));
   takeNews(t);
   state.pending = badgeCount(t);
+  const invites = openInvites(t);
   const upcoming = [
     ...driving.map((r) => ({ kind: 'drive', r })),
-    ...t.riding.filter((b) => !rideOver(b.ride)).map((b) => ({ kind: 'ride', r: b.ride, b })),
+    ...t.riding.filter((b) => !rideOver(b.ride) && !invites.includes(b) && !(b.status === 'offered' && b.ride.status === 'cancelled'))
+      .map((b) => ({ kind: 'ride', r: b.ride, b })),
   ].sort((a, b) => (a.r.date + a.r.time).localeCompare(b.r.date + b.r.time));
   const reqs = t.requests.filter((q) => !reqOver(q));
 
   paint(`
     <header class="page-head"><h1>Minhas viagens</h1><p>Suas caronas, lugares e pedidos</p></header>
+    ${invites.length ? `<section class="section"><h2 class="sec">Te ofereceram lugar <span class="count">${invites.length}</span></h2>${invites.map(inviteCard).join('')}</section>` : ''}
     ${pend.length ? `<section class="section"><h2 class="sec">Pedindo lugar na sua carona <span class="count">${pend.length}</span></h2>${pend.map(pendingCard).join('')}</section>` : ''}
     <section class="section"><h2 class="sec">Próximas viagens</h2>
       ${upcoming.length ? upcoming.map(tripCard).join('') : `<div class="empty small">
@@ -1107,7 +1227,8 @@ const HOW = `<div class="how">
     <li><b>Vai de carro?</b> Toque no <span class="kbd">+</span> e ofereça os lugares livres. Depois mande o link no grupo.</li>
     <li><b>Precisa ir?</b> Escolha o sentido e o dia em <b>Caronas</b> e toque em <b>Pedir lugar</b>.</li>
     <li><b>O motorista confirma</b> na aba Viagens. Os detalhes vocês combinam pelo WhatsApp.</li>
-    <li><b>Nada no seu horário?</b> Publique um pedido. Quem tiver lugar te chama.</li>
+    <li><b>Nada no seu horário?</b> Publique um pedido. Quem tiver lugar te manda um convite pelo WhatsApp: toque no link e aceite.</li>
+    <li><b>Viu um pedido e tem lugar?</b> Toque em <b>Oferecer lugar</b> e mande o convite. Quando a pessoa aceita, o lugar fica confirmado.</li>
   </ol>
   <h4 class="sec">Combinados</h4>
   <ul class="rules">
@@ -1121,12 +1242,22 @@ const HOW = `<div class="how">
 
 /* ============================== roteamento ============================== */
 
+// Link de carona aberto por quem ainda não entrou (ex.: convite no WhatsApp): guarda para abrir depois do login.
+// O login com Google volta para o endereço sem o "#/carona/…", por isso fica no sessionStorage.
+const NEXT_KEY = 'bora_next';
+
 async function route() {
   const u = me();
-  const [, page = '', a, b] = (location.hash.replace(/^#/, '') || '/').split('/');
+  if (!u && /^#\/carona\/[^/]+$/.test(location.hash)) sessionStorage.setItem(NEXT_KEY, location.hash);
   if (!u) { closeAllSheets(); return view === 'login' ? undefined : renderLogin(); }
   if (api.isRecovering?.()) { closeAllSheets(); return renderNewPassword(); }
   if (u.needsProfile) { closeAllSheets(); return renderOnboarding(); }
+  const next = sessionStorage.getItem(NEXT_KEY);
+  if (next) {
+    sessionStorage.removeItem(NEXT_KEY);
+    if (next !== location.hash) { location.hash = next; return; } // o hashchange chama route() de novo
+  }
+  const [, page = '', a, b] = (location.hash.replace(/^#/, '') || '/').split('/');
   switch (page) {
     case 'oferecer': return renderOffer();
     case 'pedir': return renderRequestForm();
@@ -1263,7 +1394,7 @@ const actions = {
     shareSheet({ title: 'Divulgar carona', subtitle: 'Esta é a mensagem que vai pro grupo:', text: rideShareText(r) });
   },
   'share-request'(el) {
-    const q = [...(state.feed?.requests || []), ...(state.trips?.requests || [])].find((x) => x.id === el.dataset.id);
+    const q = findRequest(el.dataset.id);
     if (q) shareSheet({ title: 'Divulgar pedido', subtitle: 'Esta é a mensagem que vai pro grupo:', text: requestShareText(q) });
   },
   async 'del-request'(el) {
@@ -1272,6 +1403,60 @@ const actions = {
     await api.deleteRequest(el.dataset.id);
     toast('Pedido removido');
     refresh();
+  },
+  // Motorista viu um pedido e tem lugar: escolhe uma carona sua (ou cria uma) e manda o convite.
+  async 'offer-seat'(el) {
+    const q = findRequest(el.dataset.id);
+    if (!q) return;
+    state.trips = await api.myTrips();
+    const name = firstName(q.user?.name);
+    const invited = myInviteFor(q);
+    if (invited) return sendOffer(invited.r.id, q); // já convidou: só manda a mensagem de novo
+    const mine = state.trips.driving
+      .filter((r) => r.date === q.date && r.direction === q.direction && !departed(r.date, r.time))
+      .sort((a, b) => a.time.localeCompare(b.time));
+    let rideId = '__new';
+    if (mine.length) {
+      rideId = await choose({
+        title: `Oferecer lugar pra ${name}`,
+        text: `${name} precisa ir ${reqWindow(q)}. Em qual carona sua?`,
+        options: [
+          ...mine.map((r) => {
+            const left = seatsLeft(r);
+            return { value: r.id, cls: 'soft', html: `<b>${esc(r.time)}</b> · saída: ${esc(r.meeting_point)} · ${left ? `${left} ${left === 1 ? 'lugar' : 'lugares'}` : 'lotada'}` };
+          }),
+          { value: '__new', cls: 'soft', label: 'Publicar outra carona' },
+        ],
+      });
+      if (!rideId) return;
+    }
+    if (rideId === '__new') {
+      offerFor = q;
+      closeAllSheets();
+      location.hash = '#/oferecer';
+      return;
+    }
+    await sendOffer(rideId, q);
+  },
+  async 'answer-offer'(el) {
+    const yes = el.dataset.v === 'yes';
+    if (!yes) {
+      const ok = await choose({ title: 'Dispensar o convite?', text: 'O lugar fica livre pra outra pessoa. Se puder, avise o motorista.', options: [{ label: 'Não preciso mais', value: true, cls: 'danger' }] });
+      if (!ok) return;
+    }
+    await api.answerOffer(el.dataset.id, yes);
+    if (yes) markSeen(el.dataset.id, 'accepted');
+    vibrate(25);
+    toast(yes ? 'Lugar confirmado ✅ Combine os detalhes pelo WhatsApp' : 'Convite dispensado');
+    await currentRide?.reload();
+    await refresh();
+  },
+  async 'withdraw-offer'(el) {
+    const ok = await choose({ title: 'Retirar o convite?', text: 'A pessoa não vai mais conseguir aceitar esse lugar.', options: [{ label: 'Retirar convite', value: true, cls: 'danger' }] });
+    if (!ok) return;
+    await api.withdrawOffer(el.dataset.id);
+    toast('Convite retirado');
+    await refresh();
   },
   copy(el) { return copyText(el.dataset.text); },
   async 'native-share'(el) { try { await navigator.share({ text: el.dataset.text }); } catch { /* cancelado */ } },
@@ -1362,7 +1547,8 @@ const forms = {
       renderProfile();
     } else {
       toast(`Bem-vindo(a), ${firstName(data.name)}! 🎉`);
-      location.hash = '#/';
+      // Chegou por um link de carona (ex.: convite)? route() abre ele; senão, vai para o início.
+      if (!sessionStorage.getItem(NEXT_KEY)) location.hash = '#/';
       route();
     }
   },

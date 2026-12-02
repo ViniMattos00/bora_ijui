@@ -207,3 +207,55 @@ test('SQL RN01 perfil: só cria o próprio e exige telefone válido', async () =
   await assert.rejects(as(novo)(`insert into profiles (id, name, phone) values ($1,'Novo','9999')`, [novo]), /check/);
   await as(novo)(`insert into profiles (id, name, phone) values ($1,'Novo','(55) 99999-0000')`, [novo]);
 });
+
+/* ---------- convite: motorista oferece lugar a quem pediu carona ---------- */
+
+const INVITE = `insert into bookings (ride_id, passenger_id, status) values ($1,$2,'offered')`;
+
+test('SQL RN18 convite: motorista oferece, não ocupa lugar; a pessoa aceita; libera pedidos e o pedido de carona', async () => {
+  const { as, ride, book, setStatus, statusOf, one } = await setup();
+  const r = await ride(U.mot, { time: '18:00' });
+  const outra = await ride(U.mot2, { time: '18:10' });
+  await as(U.ana)(`insert into requests (user_id, direction, date, time_from) values ($1,'PI',$2,'17:30')`, [U.ana, D]);
+  await book(U.ana, outra);
+  await as(U.mot)(INVITE, [r, U.ana]);
+  assert.equal(await statusOf(r, U.ana), 'offered');
+  await setStatus(U.ana, r, U.ana, 'accepted');
+  assert.equal(await statusOf(r, U.ana), 'accepted');
+  assert.equal(await statusOf(outra, U.ana), 'cancelled');
+  assert.equal((await one('select count(*)::int n from requests where user_id=$1', [U.ana])).n, 0);
+});
+
+test('SQL RN19 convite: só o motorista da carona convida; nem na própria carona, lotada ou para quem já está confirmado', async () => {
+  const { as, ride, book, setStatus } = await setup();
+  const r = await ride(U.mot, { seats: 1 });
+  await assert.rejects(as(U.beto)(INVITE, [r, U.ana]), /Só o motorista|row-level security/);
+  await assert.rejects(as(U.mot)(INVITE, [r, U.mot]), /é sua/);
+  await assert.rejects(
+    as(U.mot)(`insert into bookings (ride_id, passenger_id, status) values ($1,$2,'accepted')`, [r, U.ana]),
+    /row-level security/, 'motorista não confirma ninguém sem a pessoa aceitar');
+  const outra = await ride(U.mot2, { time: '18:10' });
+  await book(U.caio, outra);
+  await setStatus(U.mot2, outra, U.caio, 'accepted');
+  await assert.rejects(as(U.mot)(INVITE, [r, U.caio]), /já confirmou lugar/);
+  await book(U.beto, r);
+  await setStatus(U.mot, r, U.beto, 'accepted');
+  await assert.rejects(as(U.mot)(INVITE, [r, U.ana]), /lotada/);
+});
+
+test('SQL RN20 convite: a pessoa dispensa ou o motorista retira; terceiros não aceitam; motorista convida de novo', async () => {
+  const { as, ride, setStatus, statusOf, bookingId } = await setup();
+  const r = await ride(U.mot, { seats: 1 });
+  await as(U.mot)(INVITE, [r, U.ana]);
+  await as(U.mot)(INVITE, [r, U.beto]);
+  const res = await as(U.caio)('update bookings set status=$1 where id=$2', ['accepted', await bookingId(r, U.ana)]);
+  assert.equal(res.affectedRows, 0, 'RLS: terceiro não aceita o convite de outra pessoa');
+  await assert.rejects(setStatus(U.ana, r, U.ana, 'pending'), /Ação inválida/);
+  await setStatus(U.ana, r, U.ana, 'cancelled');
+  await setStatus(U.mot, r, U.beto, 'cancelled');
+  await assert.rejects(setStatus(U.beto, r, U.beto, 'accepted'), /Ação inválida/);
+  await setStatus(U.mot, r, U.ana, 'offered');
+  await setStatus(U.ana, r, U.ana, 'accepted');
+  assert.equal(await statusOf(r, U.ana), 'accepted');
+  await setStatus(U.mot, r, U.beto, 'offered').then(() => assert.fail('devia estar lotada'), (e) => assert.match(e.message, /lotada/));
+});

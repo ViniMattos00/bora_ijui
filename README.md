@@ -4,7 +4,7 @@ Web app (PWA) de caronas solidárias para estudantes que vão de Panambi para Ij
 Funciona no navegador do celular e pode ser instalado na tela inicial, como um aplicativo.
 
 - **Caronas**: escolha o sentido e o dia e veja quem vai, em que horário, de onde sai, quantos lugares sobram e o valor.
-- **Pedidos**: quem precisa ir num horário diferente publica um pedido, e quem tiver lugar chama no WhatsApp.
+- **Pedidos**: quem precisa ir num horário diferente publica um pedido, e quem tiver lugar toca em **Oferecer lugar** e manda um convite pelo WhatsApp. A pessoa abre o link, toca em **Aceitar lugar** e fica confirmada.
 - **+ (botão central)**: oferecer carona (inclusive repetindo toda semana) ou pedir carona.
 - **Viagens**: o motorista aceita ou recusa quem pediu lugar, e todo mundo vê as próximas viagens.
 - **Divulgar no grupo**: cada carona ou pedido gera uma mensagem pronta, com link, para mandar no grupo do WhatsApp.
@@ -37,7 +37,7 @@ npm run test:e2e     # cenários no navegador (Edge ou Chrome), em tela de celul
 
 ### 1. Banco de dados e login: Supabase
 1. Crie uma conta em https://supabase.com e um projeto novo (região São Paulo).
-2. Vá em **SQL Editor → New query**, cole o conteúdo de `supabase/schema.sql` e clique em **Run**.
+2. Vá em **SQL Editor → New query**, cole o conteúdo de `supabase/schema.sql` e clique em **Run**. Quando o `schema.sql` mudar (como na chegada dos convites), rode ele de novo do mesmo jeito: o script atualiza o banco sem apagar os dados.
 3. Vá em **Project Settings → API** e copie a **Project URL** e a chave **anon public**.
 4. Cole as duas em `js/config.js` (`SUPABASE_URL` e `SUPABASE_ANON_KEY`). A chave *anon* pode ficar no código: quem protege os dados são as regras do `schema.sql`.
 5. Em **Authentication → URL Configuration**, coloque o endereço do site (passo 2) em *Site URL*.
