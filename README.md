@@ -40,7 +40,7 @@ npm run test:e2e     # cenários no navegador (Edge ou Chrome), em tela de celul
 3. Vá em **Project Settings → API** e copie a **Project URL** e a chave **anon public**.
 4. Cole as duas em `js/config.js` (`SUPABASE_URL` e `SUPABASE_ANON_KEY`). A chave *anon* pode ficar no código: quem protege os dados são as regras do `schema.sql`.
 5. Em **Authentication → URL Configuration**, coloque o endereço do site (passo 2) em *Site URL*.
-6. (Recomendado) Em **Authentication → Email Templates → Magic Link**, inclua `{{ .Token }}` no texto. Assim o e-mail traz também um código de 6 dígitos, que funciona mesmo quando o app está instalado na tela inicial.
+6. (Opcional) Em **Authentication → Email Templates → Magic Link**, inclua `{{ .Token }}` no texto. Assim o e-mail traz também um código de 6 dígitos, além do link. Sem isso o login funciona normalmente pelo link; o código só ajuda no iPhone com o app instalado na tela inicial (lá o link abre no Safari, fora do app).
 7. (Opcional) Para "Entrar com Google": ative o provedor Google em **Authentication → Providers** e mude `GOOGLE_LOGIN` para `true` no `config.js`.
 
 > O e-mail de login gratuito do Supabase tem limite baixo de envios por hora. Se o grupo inteiro entrar de uma vez, configure um SMTP próprio (Authentication → SMTP) ou ative o login com Google.

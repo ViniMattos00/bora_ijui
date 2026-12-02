@@ -988,7 +988,8 @@ function renderLogin(step = null) {
   let body;
   if (step?.code) {
     body = `<form id="codeForm" class="form-plain">
-      <p>Enviamos um e-mail para <b>${esc(step.email)}</b>. Toque no link do e-mail ou digite o código recebido:</p>
+      <p>Enviamos um e-mail para <b>${esc(step.email)}</b>. Abra e toque no link para entrar.</p>
+      <p class="tiny">Se o e-mail trouxer um código de 6 dígitos, você também pode digitar aqui:</p>
       <input type="hidden" name="email" value="${esc(step.email)}">
       <input name="code" class="big code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required placeholder="000000" aria-label="Código">
       <button class="btn primary block lg" type="submit">Entrar</button>
@@ -1004,7 +1005,7 @@ function renderLogin(step = null) {
         <input type="email" name="email" required autocomplete="email" placeholder="seu@email.com" aria-label="E-mail">
         <button class="btn primary block lg" type="submit">Entrar com e-mail</button>
       </form>
-      <p class="tiny">Sem senha: enviamos um código para o seu e-mail.</p>`;
+      <p class="tiny">Sem senha: enviamos um link de acesso para o seu e-mail.</p>`;
   }
   paint(`<div class="login">
     <div class="login-art">${LOGIN_ART}</div>
