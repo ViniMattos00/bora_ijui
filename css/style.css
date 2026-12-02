@@ -499,6 +499,19 @@ input.code { letter-spacing: .3em; }
 .tiny { font-size: 12.5px; text-align: center; color: var(--muted); margin: 0; }
 .divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
 .divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.tiny.left { text-align: left; margin-top: -4px; }
+/* Login com e-mail e senha */
+.login-tabs button { min-height: 46px; }
+.pass { position: relative; }
+.pass input { width: 100%; padding-right: 52px; }
+.pass-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; display: grid; place-items: center; color: var(--muted); border-radius: 12px; }
+.pass-eye.on { color: var(--brand-text); }
+.onb .pass input { background: var(--card); border-color: var(--line); }
+.pass-eye .ic { width: 22px; height: 22px; }
+.login-msg { display: grid; gap: 8px; text-align: center; padding: 4px 0 6px; }
+.login-msg-ic { font-size: 40px; }
+.login .login-msg p { color: var(--ink-2); }
+.login .login-msg p.tiny { color: var(--muted); }
 .onb { padding: calc(var(--safe-t) + 30px) 20px 40px; display: grid; gap: 12px; }
 .onb h1 { margin: 10px 0 0; font-size: 26px; letter-spacing: -.02em; }
 .onb .muted { margin: 0 0 6px; color: var(--muted); }

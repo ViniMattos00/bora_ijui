@@ -20,7 +20,7 @@ Uma mesma pessoa pode ser motorista num dia e passageira no outro.
 
 | Código | Caso de uso | Ator | Resumo |
 |---|---|---|---|
-| UC01 | Entrar e criar perfil | Todos | Entra com Google (ou e-mail) e informa nome, WhatsApp, instituição e curso |
+| UC01 | Entrar e criar perfil | Todos | Cria conta com e-mail e senha (ou Google, se ativado), recupera a senha por e-mail e informa nome, WhatsApp, instituição e curso |
 | UC02 | Procurar carona | Passageiro | Escolhe o sentido (Panambi → Ijuí ou o contrário) e o dia, e vê as caronas por horário |
 | UC03 | Pedir lugar | Passageiro | Pede um lugar numa carona; fica "aguardando" até o motorista responder |
 | UC04 | Oferecer carona | Motorista | Publica dia, horário, ponto de saída, lugares e valor, avulsa ou repetida toda semana |
@@ -148,6 +148,10 @@ Cada regra vale nos dois modos: no demonstração (`js/store-local.js` e `js/rul
 | E13 | "Como funciona" e "Instalar no celular" mostram o texto corrido, sem quebrar palavra por palavra | ✔ |
 | E14 | "Pedir carona" e "Oferecer carona" aparecem lado a lado, sem rolar, nas abas Caronas e Pedidos, e abrem os formulários | ✔ |
 | E15 | Pedir carona: as sugestões de horário preenchem o campo ativo ("A partir de" ou "Até"); depois do início, passam para o "Até" e desativam horários anteriores | ✔ |
+| E16 | Criar conta com e-mail e senha: senha curta avisa; mostrar/esconder senha; perfil; chega no início | ✔ |
+| E17 | Entrar: senha errada avisa e mantém o e-mail; senha certa vai ao início; sair volta ao login | ✔ |
+| E18 | Esqueci minha senha: envia o link; o link abre "Crie uma senha nova"; a senha nova passa a valer | ✔ |
+| E19 | Com confirmação de e-mail ligada: avisa para abrir o link; antes disso não entra; e-mail repetido avisa | ✔ |
 
 Todos os cenários também falham se aparecer qualquer erro no console do navegador.
 
@@ -172,4 +176,4 @@ Todos os cenários também falham se aparecer qualquer erro no console do navega
 - **Notificações push:** hoje as novidades aparecem quando a pessoa abre o app; o WhatsApp é o canal de aviso imediato. Push no celular seria o próximo passo.
 - **Editar carona:** para mudar horário ou lugares, o motorista cancela e publica de novo (os passageiros veem o cancelamento). É mais simples e evita mudar algo combinado sem avisar.
 - **Telefone visível pelo banco:** a tela não mostra o número, mas qualquer usuário logado consegue lê-lo direto pelo banco. Para esconder de verdade, o telefone teria que ir para uma tabela liberada só depois do aceite.
-- **Login real:** o login com Google e por e-mail depende da configuração do Supabase (README). As regras do banco já são testadas automaticamente, mas o login em si só pode ser testado com o projeto criado.
+- **Login real:** as telas de login com senha são testadas com um Supabase simulado (E16 a E19, `tests/fake-supabase.js`), e as regras do banco com o `schema.sql` de verdade. O envio dos e-mails (recuperar senha, confirmar conta) depende da configuração do Supabase (README).

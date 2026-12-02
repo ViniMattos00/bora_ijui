@@ -99,6 +99,7 @@ const ICONS = {
   pin: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   share: '<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
   chev: '<path d="m9 5 7 7-7 7"/>',
   repeat: '<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>',
@@ -982,30 +983,55 @@ const GOOGLE_BTN = `<button class="btn google block lg" data-action="google-logi
   <svg class="ic" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
   Entrar com Google</button>`;
 
+// Tela de login. Modo real: e-mail e senha, com "Esqueci minha senha" por e-mail.
+// step: { tab: 'signin' | 'signup', email } | { forgot: true, email } | { sent: 'reset' | 'confirm', email }
+const PASS_MIN = 6;
+const passField = (name, autocomplete, placeholder) => `<div class="pass">
+    <input type="password" name="${name}" required minlength="${PASS_MIN}" autocomplete="${autocomplete}" placeholder="${placeholder}" aria-label="${placeholder}">
+    <button type="button" class="pass-eye" data-action="toggle-pass" aria-label="Mostrar senha">${icon('eye')}</button>
+  </div>`;
+const emailField = (email = '') =>
+  `<input type="email" name="email" required autocomplete="email" placeholder="seu@email.com" aria-label="E-mail" value="${esc(email)}">`;
+
 function renderLogin(step = null) {
   view = 'login';
   const local = api.mode === 'local';
+  const email = step?.email || '';
   let body;
-  if (step?.code) {
-    body = `<form id="codeForm" class="form-plain">
-      <p>Enviamos um e-mail para <b>${esc(step.email)}</b>. Abra e toque no link para entrar.</p>
-      <p class="tiny">Se o e-mail trouxer um código de 6 dígitos, você também pode digitar aqui:</p>
-      <input type="hidden" name="email" value="${esc(step.email)}">
-      <input name="code" class="big code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required placeholder="000000" aria-label="Código">
-      <button class="btn primary block lg" type="submit">Entrar</button>
-      <button class="btn ghost block" type="button" data-action="login-back">Usar outro e-mail</button>
-    </form>`;
-  } else if (local) {
+  if (local) {
     body = `${GOOGLE_BTN}<div class="divider">ou</div>
       <button class="btn soft block lg" data-action="local-start">Criar perfil sem Google</button>
       <p class="tiny">Modo demonstração: o login com Google é simulado e os dados ficam só neste navegador.</p>`;
+  } else if (step?.sent) {
+    body = `<div class="login-msg">
+        <div class="login-msg-ic">📬</div>
+        <p>${step.sent === 'reset'
+          ? `Enviamos um link para <b>${esc(email)}</b>. Abra o e-mail e toque no link para criar uma senha nova.`
+          : `Enviamos um link de confirmação para <b>${esc(email)}</b>. Toque nele para ativar sua conta.`}</p>
+        <p class="tiny">Não chegou em alguns minutos? Veja a caixa de spam ou promoções.</p>
+      </div>
+      <button class="btn soft block lg" data-action="login-tab" data-tab="signin">Voltar para o login</button>`;
+  } else if (step?.forgot) {
+    body = `<form id="forgotForm" class="form-plain">
+        <p><b>Esqueceu a senha?</b> Digite seu e-mail e enviamos um link para você criar outra.</p>
+        ${emailField(email)}
+        <button class="btn primary block lg" type="submit">Enviar link</button>
+        <button class="btn ghost block" type="button" data-action="login-tab" data-tab="signin">Voltar</button>
+      </form>`;
   } else {
+    const signup = step?.tab === 'signup';
     body = `${CONFIG.GOOGLE_LOGIN ? `${GOOGLE_BTN}<div class="divider">ou</div>` : ''}
-      <form id="emailForm" class="form-plain">
-        <input type="email" name="email" required autocomplete="email" placeholder="seu@email.com" aria-label="E-mail">
-        <button class="btn primary block lg" type="submit">Entrar com e-mail</button>
+      <div class="dir-toggle login-tabs" role="tablist">
+        <button type="button" role="tab" class="${signup ? '' : 'on'}" aria-selected="${!signup}" data-action="login-tab" data-tab="signin">Entrar</button>
+        <button type="button" role="tab" class="${signup ? 'on' : ''}" aria-selected="${signup}" data-action="login-tab" data-tab="signup">Criar conta</button>
+      </div>
+      <form id="passForm" class="form-plain" data-tab="${signup ? 'signup' : 'signin'}">
+        ${emailField(email)}
+        ${passField('password', signup ? 'new-password' : 'current-password', signup ? 'Crie uma senha' : 'Senha')}
+        ${signup ? `<p class="tiny left">Use pelo menos ${PASS_MIN} caracteres.</p>` : ''}
+        <button class="btn primary block lg" type="submit">${signup ? 'Criar conta' : 'Entrar'}</button>
       </form>
-      <p class="tiny">Sem senha: enviamos um link de acesso para o seu e-mail.</p>`;
+      ${signup ? '' : '<button class="btn ghost block" data-action="login-forgot">Esqueci minha senha</button>'}`;
   }
   paint(`<div class="login">
     <div class="login-art">${LOGIN_ART}</div>
@@ -1016,6 +1042,21 @@ function renderLogin(step = null) {
       ${body}
     </div>
   </div>`, { page: 'login' });
+}
+
+function renderNewPassword() {
+  view = 'new-password';
+  paint(`<div class="onb">
+    <div class="logo">${LOGO}<span>${esc(APP)}</span></div>
+    <h1>Crie uma senha nova</h1>
+    <p class="muted">Você entrou pelo link do e-mail. Agora escolha a senha que vai usar daqui pra frente.</p>
+    <form id="newPassForm" class="form-plain">
+      ${passField('password', 'new-password', 'Senha nova')}
+      <p class="tiny left">Use pelo menos ${PASS_MIN} caracteres.</p>
+      <button class="btn primary block lg" type="submit">Salvar senha</button>
+    </form>
+    <button class="btn ghost block" data-action="logout-now">Cancelar</button>
+  </div>`, { page: 'new-password' });
 }
 
 function renderOnboarding() {
@@ -1083,7 +1124,8 @@ const HOW = `<div class="how">
 async function route() {
   const u = me();
   const [, page = '', a, b] = (location.hash.replace(/^#/, '') || '/').split('/');
-  if (!u) { closeAllSheets(); return renderLogin(); }
+  if (!u) { closeAllSheets(); return view === 'login' ? undefined : renderLogin(); }
+  if (api.isRecovering?.()) { closeAllSheets(); return renderNewPassword(); }
   if (u.needsProfile) { closeAllSheets(); return renderOnboarding(); }
   switch (page) {
     case 'oferecer': return renderOffer();
@@ -1290,7 +1332,15 @@ const actions = {
     if (id === '__new') await api.startLocal(); else await api.signInAs(id);
     route();
   },
-  'login-back'() { renderLogin(); },
+  'login-tab'(el) { renderLogin({ tab: el.dataset.tab, email: $('input[name=email]')?.value.trim() }); },
+  'login-forgot'() { renderLogin({ forgot: true, email: $('input[name=email]')?.value.trim() }); },
+  'toggle-pass'(el) {
+    const input = el.parentElement.querySelector('input');
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    el.setAttribute('aria-label', show ? 'Esconder senha' : 'Mostrar senha');
+    el.classList.toggle('on', show);
+  },
 };
 
 const forms = {
@@ -1316,14 +1366,31 @@ const forms = {
       route();
     }
   },
-  async emailForm(f) {
-    const email = String(new FormData(f).get('email') || '').trim();
-    await api.signInEmail(email);
-    renderLogin({ code: true, email });
-  },
-  async codeForm(f) {
+  async passForm(f) {
     const fd = new FormData(f);
-    await api.verifyCode(String(fd.get('email')), String(fd.get('code')).replace(/\s/g, ''));
+    const email = String(fd.get('email') || '').trim().toLowerCase();
+    const password = String(fd.get('password') || '');
+    if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Confira o e-mail digitado');
+    if (f.dataset.tab === 'signup') {
+      if (password.length < PASS_MIN) throw new Error(`A senha precisa ter pelo menos ${PASS_MIN} caracteres`);
+      const { confirm } = await api.signUp(email, password);
+      if (confirm) renderLogin({ sent: 'confirm', email });
+    } else {
+      if (!password) throw new Error('Digite sua senha');
+      await api.signInPassword(email, password);
+    }
+  },
+  async forgotForm(f) {
+    const email = String(new FormData(f).get('email') || '').trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Confira o e-mail digitado');
+    await api.resetPassword(email);
+    renderLogin({ sent: 'reset', email });
+  },
+  async newPassForm(f) {
+    const password = String(new FormData(f).get('password') || '');
+    if (password.length < PASS_MIN) throw new Error(`A senha precisa ter pelo menos ${PASS_MIN} caracteres`);
+    await api.updatePassword(password);
+    toast('Senha nova salva ✅');
   },
 };
 

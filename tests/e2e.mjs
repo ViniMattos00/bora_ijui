@@ -2,7 +2,7 @@
 // no tamanho de um celular, e percorre as histórias de usuário de docs/casos-de-uso.md.
 // Rodar: npm run test:e2e   (opcional: BROWSER=/caminho/do/chrome)
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +49,7 @@ ws.addEventListener('message', (ev) => {
   const m = JSON.parse(ev.data);
   if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
   if (m.method === 'Runtime.exceptionThrown') consoleErrors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  if (m.method === 'Fetch.requestPaused') servePaused(m.params);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') consoleErrors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
 });
 const cdp = (method, params = {}) => new Promise((r) => { const id = ++seq; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
@@ -58,6 +59,25 @@ await cdp('Emulation.setDeviceMetricsOverride', { width: 360, height: 760, devic
 await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
 // Sem janela, o navegador não dispara eventos de foco; isto liga o foco como num celular de verdade.
 await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
+
+// Modo real (login com senha) sem internet: troca o supabase-js do esm.sh por tests/fake-supabase.js
+// e o config.js por um com Supabase "configurado". Ligado só nos cenários de login (realMode()).
+const FAKE_SB = readFileSync(join(ROOT, 'tests', 'fake-supabase.js'), 'utf8');
+const REAL_CONFIG = `export const CONFIG = { APP_NAME: 'Bora', SUPABASE_URL: 'https://teste.supabase.co', SUPABASE_ANON_KEY: 'chave-de-teste', GOOGLE_LOGIN: false };`;
+function servePaused({ requestId, request }) {
+  const body = /esm\.sh\//.test(request.url) ? FAKE_SB : /\/js\/config\.js/.test(request.url) ? REAL_CONFIG : null;
+  if (body == null) return cdp('Fetch.continueRequest', { requestId });
+  return cdp('Fetch.fulfillRequest', {
+    requestId, responseCode: 200, body: Buffer.from(body).toString('base64'),
+    responseHeaders: [{ name: 'content-type', value: 'text/javascript; charset=utf-8' }, { name: 'access-control-allow-origin', value: '*' }],
+  });
+}
+async function realMode() {
+  await cdp('Network.enable');
+  await cdp('Network.setCacheDisabled', { cacheDisabled: true });
+  await cdp('Network.setBypassServiceWorker', { bypass: true });
+  await cdp('Fetch.enable', { patterns: [{ urlPattern: '*esm.sh/*' }, { urlPattern: '*/js/config.js*' }] });
+}
 
 /* ---------- ajudantes de interação ---------- */
 async function js(expr) {
@@ -374,6 +394,105 @@ await scenario('E15 Pedir carona: as sugestões de horário preenchem o campo at
   await click('#timeChips [data-v="12:30"]');
   if (await val('to') !== '12:30' || await val('from') !== '06:40') throw new Error('sugestão com foco no "Até" foi para o lugar errado');
   await shot('e15-horarios');
+});
+
+/* ---------- login com e-mail e senha (modo real, Supabase simulado) ---------- */
+await realMode();
+const EMAIL = 'ana@teste.com';
+// Começa deslogado. `withAccount`: Ana já tem conta (senha "segredo1") e perfil.
+async function freshReal({ withAccount = false, confirm = false } = {}) {
+  await cdp('Page.navigate', { url: BASE + 'manifest.webmanifest' });
+  await sleep(150);
+  const st = { users: {}, profiles: {}, session: null, resets: [] };
+  if (withAccount) {
+    st.users[EMAIL] = { id: PEOPLE.ana.id, password: 'segredo1', confirmed: true };
+    st.profiles[PEOPLE.ana.id] = { id: PEOPLE.ana.id, name: 'Ana Paula', phone: '(55) 99999-0001' };
+  }
+  await js(`localStorage.clear(); sessionStorage.clear(); localStorage.setItem('fake_sb', ${q(JSON.stringify(st))});
+    ${confirm ? "localStorage.setItem('fake_sb_confirm', '1');" : ''}`);
+}
+const fakeState = () => js(`JSON.parse(localStorage.getItem('fake_sb'))`);
+async function submitLogin(email, password) {
+  await type('#passForm input[name=email]', email);
+  await type('#passForm input[name=password]', password);
+  await js(`document.querySelector('#passForm').requestSubmit()`);
+}
+const HOME = 'Encontre uma carona';
+
+await scenario('E16 Criar conta com e-mail e senha: senha curta avisa; depois cria o perfil e chega no início', async () => {
+  await freshReal();
+  await go('#/');
+  await waitSel('#passForm', 'formulário de e-mail e senha');
+  await noText('Entrar com Google');
+  await shot('e16-login');
+  await click('[data-action="login-tab"][data-tab="signup"]');
+  await waitFor(`document.querySelector('#passForm').dataset.tab === 'signup'`, 'aba Criar conta');
+  await submitLogin('nova@teste.com', '123');
+  await expectToast('/pelo menos 6/');
+  await type('#passForm input[name=password]', 'minhasenha');
+  // O olho mostra a senha digitada.
+  await click('[data-action="toggle-pass"]');
+  if (await js(`document.querySelector('#passForm input[name=password]').type`) !== 'text') throw new Error('o olho não mostrou a senha');
+  await js(`document.querySelector('#passForm').requestSubmit()`);
+  await waitText('Crie seu perfil');
+  await type('input[name=name]', 'Nova Pessoa');
+  await type('input[name=phone]', '55 99876-5432');
+  await js(`document.querySelector('input[name=terms]').checked = true`);
+  await js(`document.querySelector('#profileForm').requestSubmit()`);
+  await waitText(HOME);
+});
+
+await scenario('E17 Entrar: senha errada avisa sem sair da tela; com a senha certa vai direto ao início; sair volta ao login', async () => {
+  await freshReal({ withAccount: true });
+  await go('#/');
+  await submitLogin(EMAIL, 'errada');
+  await expectToast('/E-mail ou senha incorretos/');
+  if (await js(`document.querySelector('#passForm input[name=email]').value`) !== EMAIL) throw new Error('perdeu o e-mail digitado');
+  await submitLogin('  ANA@teste.com ', 'segredo1');
+  await waitText(HOME);
+  await go('#/perfil');
+  await click('[data-action="logout"]');
+  await clickText('.sheet button', 'Sair');
+  await waitSel('#passForm', 'tela de login depois de sair');
+});
+
+await scenario('E18 Esqueci minha senha: envia o link, o link abre "Crie uma senha nova" e a senha nova passa a valer', async () => {
+  await freshReal({ withAccount: true });
+  await go('#/');
+  await type('#passForm input[name=email]', EMAIL);
+  await click('[data-action="login-forgot"]');
+  await waitSel('#forgotForm');
+  if (await js(`document.querySelector('#forgotForm input[name=email]').value`) !== EMAIL) throw new Error('não aproveitou o e-mail digitado');
+  await js(`document.querySelector('#forgotForm').requestSubmit()`);
+  await waitText('Enviamos um link');
+  if (!(await fakeState()).resets.includes(EMAIL)) throw new Error('não pediu o e-mail de recuperação');
+  // Abre o link do e-mail.
+  await go(`#access_token=${encodeURIComponent(EMAIL)}&type=recovery`);
+  await waitText('Crie uma senha nova');
+  if (/access_token/.test(await js('location.href'))) throw new Error('o token ficou no endereço');
+  await shot('e18-senha-nova');
+  await type('#newPassForm input[name=password]', 'abc');
+  await js(`document.querySelector('#newPassForm').requestSubmit()`);
+  await expectToast('/pelo menos 6/');
+  await type('#newPassForm input[name=password]', 'novaSenha1');
+  await js(`document.querySelector('#newPassForm').requestSubmit()`);
+  await expectToast('/Senha nova salva/');
+  await waitText(HOME);
+  if ((await fakeState()).users[EMAIL].password !== 'novaSenha1') throw new Error('a senha não foi trocada');
+});
+
+await scenario('E19 Conta com confirmação de e-mail: avisa para abrir o link; antes disso não entra; e-mail repetido avisa', async () => {
+  await freshReal({ confirm: true });
+  await go('#/');
+  await click('[data-action="login-tab"][data-tab="signup"]');
+  await submitLogin(EMAIL, 'segredo1');
+  await waitText('link de confirmação');
+  await click('[data-action="login-tab"][data-tab="signin"]');
+  await submitLogin(EMAIL, 'segredo1');
+  await expectToast('/confirmar o e-mail/');
+  await click('[data-action="login-tab"][data-tab="signup"]');
+  await submitLogin(EMAIL, 'outrasenha');
+  await expectToast('/já tem conta/');
 });
 
 /* ---------- resultado ---------- */

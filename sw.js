@@ -1,6 +1,6 @@
-// Service worker: deixa o app abrir rápido e funcionar como aplicativo instalado.
-// Estratégia "rede primeiro": sempre busca a versão nova; usa o cache só se estiver offline.
-const CACHE = 'bora-v2';
+// Service worker: deixa o app abrir rÃ¡pido e funcionar como aplicativo instalado.
+// EstratÃ©gia "rede primeiro": sempre busca a versÃ£o nova; usa o cache sÃ³ se estiver offline.
+const CACHE = 'bora-v3';
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg',
   'js/app.js', 'js/rules.js', 'js/store.js', 'js/store-local.js', 'js/store-supabase.js', 'js/config.js',

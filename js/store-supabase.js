@@ -11,6 +11,15 @@ const REQ_SEL = '*, user:profiles!requests_user_id_fkey(*)';
 
 function friendly(error) {
   const msg = error?.message || 'Erro de conexão';
+  // Login e senha
+  if (/invalid login credentials/i.test(msg)) return 'E-mail ou senha incorretos';
+  if (/already (been )?registered|already exists/i.test(msg)) return 'Esse e-mail já tem conta. Entre com sua senha ou toque em "Esqueci minha senha".';
+  if (/email not confirmed/i.test(msg)) return 'Falta confirmar o e-mail: abra o link que enviamos para você';
+  if (/password should be at least|password.*(short|length)/i.test(msg)) return 'A senha precisa ter pelo menos 6 caracteres';
+  if (/should be different from the old/i.test(msg)) return 'A senha nova precisa ser diferente da antiga';
+  if (/weak password|pwned|leaked/i.test(msg)) return 'Essa senha é fácil de adivinhar. Escolha outra.';
+  if (/rate limit|security purposes|too many/i.test(msg)) return 'Muitas tentativas seguidas. Espere um minuto e tente de novo.';
+  if (/unable to validate email|invalid.*email|email.*invalid/i.test(msg)) return 'Confira o e-mail digitado';
   if (/duplicate key.*requests/i.test(msg)) return 'Você já tem um pedido nesse dia e sentido';
   if (/duplicate key/i.test(msg)) return 'Você já pediu lugar nessa carona';
   if (/row-level security/i.test(msg)) return 'Você não tem permissão para isso';
@@ -27,6 +36,8 @@ export function createSupabaseStore(cfg) {
   const listeners = new Set();
   const emit = () => listeners.forEach((fn) => fn());
   const redirectTo = location.origin + location.pathname;
+  // Chegou pelo link de "Esqueci minha senha"? (o Supabase coloca type=recovery no endereço)
+  let recovering = /type=recovery/.test(location.hash + location.search);
 
   async function loadUser(session) {
     if (!session) { user = null; return; }
@@ -54,24 +65,44 @@ export function createSupabaseStore(cfg) {
         history.replaceState(null, '', location.pathname + '#/');
       }
       sb.auth.onAuthStateChange((event, s) => {
-        if (!['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(event)) return;
+        if (event === 'PASSWORD_RECOVERY') recovering = true;
+        if (!['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED', 'PASSWORD_RECOVERY'].includes(event)) return;
         // setTimeout: o Supabase recomenda não chamar a API dentro do callback.
         setTimeout(async () => { await loadUser(s); emit(); }, 0);
       });
     },
     onChange(fn) { listeners.add(fn); },
     getUser() { return user; },
+    // Logado pelo link de recuperação: o app pede a senha nova antes de qualquer coisa.
+    isRecovering() { return recovering && !!user; },
 
     async signInGoogle() {
       ok(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } }));
     },
-    async signInEmail(email) {
-      ok(await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo } }));
+    // Cria a conta. Se o Supabase exigir confirmação de e-mail, devolve { confirm: true } (ainda sem login).
+    async signUp(email, password) {
+      const data = ok(await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo } }));
+      // Com confirmação ligada, e-mail já cadastrado volta como usuário "vazio" (sem identities).
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        throw new Error(friendly({ message: 'already registered' }));
+      }
+      if (data.session) { await loadUser(data.session); emit(); return { confirm: false }; }
+      return { confirm: true };
     },
-    async verifyCode(email, token) {
-      ok(await sb.auth.verifyOtp({ email, token, type: 'email' }));
+    async signInPassword(email, password) {
+      const data = ok(await sb.auth.signInWithPassword({ email, password }));
+      await loadUser(data.session); emit();
     },
-    async signOut() { await sb.auth.signOut(); user = null; emit(); },
+    async resetPassword(email) {
+      ok(await sb.auth.resetPasswordForEmail(email, { redirectTo }));
+    },
+    async updatePassword(password) {
+      ok(await sb.auth.updateUser({ password }));
+      recovering = false;
+      const { data: { session } } = await sb.auth.getSession();
+      await loadUser(session); emit();
+    },
+    async signOut() { await sb.auth.signOut(); user = null; recovering = false; emit(); },
 
     async saveProfile(data) {
       if (!user) throw new Error('Sessão expirada');
