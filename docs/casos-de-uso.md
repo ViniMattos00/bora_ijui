@@ -52,7 +52,8 @@ Formato: *Como… quero… para…*, seguido dos critérios de aceite (o que pre
 **H02 · Achar carona.** Como passageiro, quero ver as caronas do dia e sentido que preciso, para decidir rápido.
 - A lista mostra horário, ponto de saída e chegada, valor, motorista e lugares livres.
 - Os dias com carona têm uma marquinha; caronas que já saíram somem da lista.
-- Quando não há carona, o app sugere publicar um pedido. → **RN02, E02, E11**
+- Quando não há carona, o app sugere publicar um pedido.
+- "Pedir carona" e "Oferecer carona" ficam sempre à vista, lado a lado e com o mesmo destaque. → **RN02, E02, E11, E14**
 
 **H03 · Pedir lugar.** Como passageiro, quero pedir um lugar com um toque, para garantir minha ida.
 - O pedido fica "aguardando" e aparece em Viagens.
@@ -95,6 +96,7 @@ Formato: *Como… quero… para…*, seguido dos critérios de aceite (o que pre
 
 **H12 · Pedido de carona.** Como passageiro, quero avisar que preciso ir num horário, para que quem tiver lugar me chame.
 - Informo dia, sentido e um intervalo de horário; o horário final não pode ser antes do inicial.
+- As sugestões de horário preenchem o campo que estou editando ("A partir de" ou "Até"). → **E15**
 - Um pedido por pessoa, dia e sentido; só eu removo o meu.
 - Quem tem lugar toca em "Tenho lugar" e abre meu WhatsApp com a mensagem pronta. → **RN16, E08**
 
@@ -143,6 +145,9 @@ Cada regra vale nos dois modos: no demonstração (`js/store-local.js` e `js/rul
 | E10 | Link de carona inexistente mostra aviso amigável | ✔ |
 | E11 | Caronas, Pedidos, Viagens, Perfil e Pedir cabem em 360 px sem rolar para o lado | ✔ |
 | E12 | Quem já está confirmado não consegue pedir lugar em outra carona no mesmo horário | ✔ |
+| E13 | "Como funciona" e "Instalar no celular" mostram o texto corrido, sem quebrar palavra por palavra | ✔ |
+| E14 | "Pedir carona" e "Oferecer carona" aparecem lado a lado, sem rolar, nas abas Caronas e Pedidos, e abrem os formulários | ✔ |
+| E15 | Pedir carona: as sugestões de horário preenchem o campo ativo ("A partir de" ou "Até"); depois do início, passam para o "Até" e desativam horários anteriores | ✔ |
 
 Todos os cenários também falham se aparecer qualquer erro no console do navegador.
 

@@ -56,6 +56,8 @@ await cdp('Page.enable');
 await cdp('Runtime.enable');
 await cdp('Emulation.setDeviceMetricsOverride', { width: 360, height: 760, deviceScaleFactor: 2, mobile: true });
 await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+// Sem janela, o navegador não dispara eventos de foco; isto liga o foco como num celular de verdade.
+await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
 
 /* ---------- ajudantes de interação ---------- */
 async function js(expr) {
@@ -314,6 +316,64 @@ await scenario('E12 Passageira com lugar confirmado não pede lugar em outra car
   await go('#/carona/r2', 700);
   await click('[data-action="book"]');
   await expectToast(/já tem lugar confirmado/);
+});
+
+await scenario('E13 "Como funciona" e "Instalar no celular" mostram o texto corrido, sem quebrar palavra por palavra', async () => {
+  await fresh(emptyDb(), PEOPLE.ana);
+  for (const action of ['how', 'install']) {
+    await go('#/perfil');
+    await click(`[data-action="${action}"]`);
+    await waitSel('.sheet .steps li');
+    // Com o defeito antigo, cada palavra virava uma linha e o primeiro passo passava de 300px de altura.
+    const tallest = await js(`Math.max(...[...document.querySelectorAll('.sheet .steps li')].map(li => li.getBoundingClientRect().height))`);
+    if (tallest > 110) throw new Error(`${action}: passo com ${Math.round(tallest)}px de altura (texto quebrado)`);
+  }
+  await shot('e13-como-funciona');
+});
+
+await scenario('E14 "Pedir carona" e "Oferecer carona" ficam à vista nas abas Caronas e Pedidos, com ou sem caronas', async () => {
+  await fresh(dbWithRide(), PEOPLE.ana);
+  for (const hash of ['#/carona/r1', '#/pedidos']) {
+    for (const [action, title] of [['go-request', 'Pedir carona'], ['go-offer', 'Oferecer carona']]) {
+      await go(hash, 700);
+      await js(`document.querySelector('.sheet-wrap') && document.querySelector('[data-dismiss]').click()`);
+      await sleep(350);
+      const visible = await js(`(() => { const b = document.querySelector('.quick [data-action="${action}"]');
+        if (!b) return false; const r = b.getBoundingClientRect(); return r.width > 100 && r.bottom <= innerHeight; })()`);
+      if (!visible) throw new Error(`${hash}: botão "${title}" não está visível sem rolar`);
+      await click(`.quick [data-action="${action}"]`);
+      await waitFor(`document.querySelector('.topbar h1')?.textContent === ${q(title)}`, `abrir "${title}"`);
+    }
+  }
+  await go('#/');
+  await shot('e14-inicio');
+});
+
+await scenario('E15 Pedir carona: as sugestões de horário preenchem o campo ativo ("A partir de" ou "Até")', async () => {
+  await fresh(emptyDb(), PEOPLE.ana);
+  await go('#/pedir');
+  await click(`[data-action="draft-set"][data-k="date"][data-v="${D2}"]`);
+  await click('[data-action="draft-set"][data-k="dir"][data-v="PI"]');
+  const val = (f) => js(`document.querySelector('[data-field=${f}]').value`);
+  // 1) Primeira sugestão vai para "A partir de" e o foco passa para "Até".
+  await click('#timeChips [data-v="06:40"]');
+  if (await val('from') !== '06:40') throw new Error('"A partir de" não recebeu 06:40');
+  await waitFor(`document.querySelector('#chipsFor b')?.textContent === 'Até'`, 'sugestões para "Até"');
+  if (!(await js(`document.querySelector('#timeChips [data-v="06:40"]').disabled`))) throw new Error('horário antes do início devia ficar desativado no "Até"');
+  // 2) Segunda sugestão vai para "Até".
+  await click('#timeChips [data-v="07:00"]');
+  if (await val('to') !== '07:00' || await val('from') !== '06:40') throw new Error('"Até" não recebeu 07:00');
+  // 3) Tocando em "A partir de", as sugestões voltam a preencher ele, sem mexer no "Até".
+  await js(`document.querySelector('[data-field=from]').focus()`);
+  await waitFor(`document.querySelector('#chipsFor b')?.textContent === 'A partir de'`, 'sugestões para "A partir de"');
+  await click('#timeChips [data-v="06:40"]');
+  if (await val('from') !== '06:40' || await val('to') !== '07:00') throw new Error('trocou o campo errado');
+  // 4) Tocando em "Até" (com o foco nele), a sugestão vai para o "Até".
+  await js(`document.querySelector('[data-field=to]').focus()`);
+  await waitFor(`document.querySelector('#chipsFor b')?.textContent === 'Até'`, 'sugestões para "Até"');
+  await click('#timeChips [data-v="12:30"]');
+  if (await val('to') !== '12:30' || await val('from') !== '06:40') throw new Error('sugestão com foco no "Até" foi para o lugar errado');
+  await shot('e15-horarios');
 });
 
 /* ---------- resultado ---------- */

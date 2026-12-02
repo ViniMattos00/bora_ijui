@@ -399,7 +399,6 @@ function emptyFeed(kind) {
       <h3>Nenhuma carona ${d.from} → ${d.to} ${esc(whenTxt)} por enquanto</h3>
       <p>Publique um pedido: quem tiver lugar no seu horário te chama no WhatsApp.</p>
       <button class="btn primary" data-action="go-request">${icon('hand')} Pedir carona</button>
-      <button class="btn ghost" data-action="go-offer">Vou de carro, quero oferecer</button>
     </div>`;
   }
   return `<div class="empty">
@@ -407,6 +406,19 @@ function emptyFeed(kind) {
     <h3>Ninguém pediu carona ${d.from} → ${d.to} ${esc(whenTxt)}</h3>
     <p>Vai de carro? Ofereça os lugares livres e mande no grupo.</p>
     <button class="btn primary" data-action="go-offer">${icon('car')} Oferecer carona</button>
+  </div>`;
+}
+
+// As duas ações principais sempre à vista, com o mesmo peso, nas abas Caronas e Pedidos.
+// (O + da barra de baixo continua como atalho.)
+function quickActions() {
+  return `<div class="quick" role="group" aria-label="Ações rápidas">
+    <button class="quick-btn" data-action="go-request">
+      <span class="qi amber">${icon('hand')}</span><span><b>Pedir carona</b><small>Preciso ir</small></span>
+    </button>
+    <button class="quick-btn" data-action="go-offer">
+      <span class="qi brand">${icon('car')}</span><span><b>Oferecer carona</b><small>Vou de carro</small></span>
+    </button>
   </div>`;
 }
 
@@ -424,6 +436,7 @@ function paintFeed(kind) {
       </div>
       ${filterBar(kind)}
     </header>
+    ${quickActions()}
     <section class="list">
       <div class="list-head"><h2>${esc(dayLabel(state.date, true))}</h2>${items ? `<span>${count}</span>` : ''}</div>
       ${!items ? skeletons() : items.length ? items.map(kind === 'rides' ? rideCard : reqCard).join('') : emptyFeed(kind)}
@@ -645,7 +658,7 @@ function newOfferDraft() {
 }
 function newReqDraft() {
   const date = state.date < today() ? today() : state.date;
-  return { kind: 'request', dir: state.dir, date, from: '', to: '', notes: '' };
+  return { kind: 'request', dir: state.dir, date, from: '', to: '', notes: '', timeTarget: 'from' };
 }
 
 function offerDates(dr) {
@@ -675,9 +688,27 @@ function dateChips(dr) {
   </div>`;
 }
 
-function timeChips(dr, key) {
-  return `<div class="chips">${QUICK_TIMES[dr.dir].map((t) =>
-    `<button type="button" class="chip ${dr[key] === t ? 'on' : ''}" data-action="draft-set" data-k="${key}" data-v="${t}">${t}</button>`).join('')}</div>`;
+// Sugestões de horário. `key` é o campo que recebe o horário tocado;
+// `after` desativa horários que não fazem sentido (ex.: "Até" antes de "A partir de").
+function timeChips(dr, key, { after = null, id = '' } = {}) {
+  return `<div class="chips" ${id ? `id="${id}"` : ''}>${QUICK_TIMES[dr.dir].map((t) => {
+    const off = after && t <= after;
+    return `<button type="button" class="chip ${dr[key] === t ? 'on' : ''}" data-action="draft-set" data-k="${key}" data-v="${t}" ${off ? 'disabled' : ''}>${t}</button>`;
+  }).join('')}</div>`;
+}
+
+// No pedido de carona as sugestões preenchem o campo de horário que está ativo (A partir de / Até).
+const TIME_LABEL = { from: 'A partir de', to: 'Até' };
+const requestTimeChips = (dr) =>
+  timeChips(dr, dr.timeTarget, { after: dr.timeTarget === 'to' ? dr.from : null, id: 'timeChips' });
+function updateRequestTimeChips() {
+  const box = $('#timeChips');
+  if (!box || draft?.kind !== 'request') return;
+  box.outerHTML = requestTimeChips(draft);
+  document.querySelectorAll('[data-time-target]')
+    .forEach((l) => l.classList.toggle('target', l.dataset.timeTarget === draft.timeTarget));
+  const lbl = $('#chipsFor b');
+  if (lbl) lbl.textContent = TIME_LABEL[draft.timeTarget];
 }
 
 function stepper(k, value, min, max, label) {
@@ -764,10 +795,11 @@ function paintRequestForm() {
         <h3>Quando?</h3>
         ${dateChips(dr)}
         <div class="two tight">
-          <label class="field"><span>A partir de</span><input type="time" class="big" data-field="from" value="${esc(dr.from)}" required></label>
-          <label class="field"><span>Até <em>(opcional)</em></span><input type="time" class="big" data-field="to" value="${esc(dr.to)}"></label>
+          <label class="field ${dr.timeTarget === 'from' ? 'target' : ''}" data-time-target="from"><span>A partir de</span><input type="time" class="big" data-field="from" value="${esc(dr.from)}" required></label>
+          <label class="field ${dr.timeTarget === 'to' ? 'target' : ''}" data-time-target="to"><span>Até <em>(opcional)</em></span><input type="time" class="big" data-field="to" value="${esc(dr.to)}"></label>
         </div>
-        ${timeChips(dr, 'from')}
+        <p class="hint chips-for" id="chipsFor">Sugestões para <b>${TIME_LABEL[dr.timeTarget]}</b></p>
+        ${requestTimeChips(dr)}
         <p class="hint">Um intervalo de horário facilita alguém te encaixar.</p>
       </section>
       <section class="fcard">
@@ -1112,6 +1144,8 @@ const actions = {
     let v = el.dataset.v;
     if (k === 'weeks') v = Number(v);
     draft[k] = v;
+    // Pedido: escolheu o início pela sugestão? As próximas sugestões vão para o "Até".
+    if (draft.kind === 'request' && k === 'from' && !draft.to) draft.timeTarget = 'to';
     if (k === 'date' && draft.kind === 'offer' && !draft.repeat) draft.weekdays = [parseYmd(v).getDay()];
     if (k === 'dir' && draft.kind === 'offer') {
       const last = lastOffer(v);
@@ -1205,10 +1239,9 @@ const actions = {
   how() { openSheet(HOW); },
   async install() {
     if (installPrompt) {
-      installPrompt.prompt();
-      await installPrompt.userChoice;
-      installPrompt = null;
-      return;
+      const p = installPrompt;
+      installPrompt = null; // o navegador só deixa usar uma vez
+      try { await p.prompt(); await p.userChoice; return; } catch { /* sem permissão: mostra as instruções */ }
     }
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
     openSheet(`<div class="how"><h3>Instalar no celular</h3>
@@ -1331,9 +1364,18 @@ document.addEventListener('input', (e) => {
     }
     // Chips de horário: destaca o chip quando a hora digitada bate com ele.
     if (t.type === 'time') {
-      document.querySelectorAll(`[data-action="draft-set"][data-k="${f}"]`)
+      if (draft.kind === 'request') updateRequestTimeChips();
+      else document.querySelectorAll(`[data-action="draft-set"][data-k="${f}"]`)
         .forEach((c) => c.classList.toggle('on', c.dataset.v === t.value));
     }
+  }
+});
+// Ao tocar em "A partir de" ou "Até", as sugestões passam a preencher esse campo.
+document.addEventListener('focusin', (e) => {
+  const f = e.target.dataset?.field;
+  if (draft?.kind === 'request' && (f === 'from' || f === 'to') && draft.timeTarget !== f) {
+    draft.timeTarget = f;
+    updateRequestTimeChips();
   }
 });
 
