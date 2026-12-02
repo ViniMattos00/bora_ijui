@@ -1,0 +1,156 @@
+// Modo real: dados no Supabase (Postgres + login). Mesma interface do store-local.js.
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+const RIDE_SEL =
+  '*, driver:profiles!rides_driver_id_fkey(*), ' +
+  'bookings!bookings_ride_id_fkey(*, passenger:profiles!bookings_passenger_id_fkey(*))';
+const REQ_SEL = '*, user:profiles!requests_user_id_fkey(*)';
+
+function friendly(error) {
+  const msg = error?.message || 'Erro de conexão';
+  if (/duplicate key/i.test(msg)) return 'Você já pediu lugar nessa carona';
+  if (/row-level security/i.test(msg)) return 'Você não tem permissão para isso';
+  if (/Failed to fetch|NetworkError/i.test(msg)) return 'Sem conexão. Tente de novo.';
+  return msg;
+}
+const ok = ({ data, error }) => { if (error) throw new Error(friendly(error)); return data; };
+
+export function createSupabaseStore(cfg) {
+  const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
+  let user = null;
+  const listeners = new Set();
+  const emit = () => listeners.forEach((fn) => fn());
+  const redirectTo = location.origin + location.pathname;
+
+  async function loadUser(session) {
+    if (!session) { user = null; return; }
+    const u = session.user;
+    const meta = u.user_metadata || {};
+    const { data } = await sb.from('profiles').select('*').eq('id', u.id).maybeSingle();
+    user = data
+      ? { ...data, email: u.email }
+      : {
+          id: u.id, email: u.email, needsProfile: true,
+          name: meta.full_name || meta.name || '',
+          avatar_url: meta.avatar_url || meta.picture || null,
+        };
+  }
+  const need = () => { if (!user || user.needsProfile) throw new Error('Entre na sua conta primeiro'); return user; };
+
+  return {
+    mode: 'supabase',
+
+    async init() {
+      const { data: { session } } = await sb.auth.getSession();
+      await loadUser(session);
+      // Limpa os tokens que o login deixa na URL.
+      if (/access_token|error_description|[?&]code=/.test(location.href)) {
+        history.replaceState(null, '', location.pathname + '#/');
+      }
+      sb.auth.onAuthStateChange((event, s) => {
+        if (!['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(event)) return;
+        // setTimeout: o Supabase recomenda não chamar a API dentro do callback.
+        setTimeout(async () => { await loadUser(s); emit(); }, 0);
+      });
+    },
+    onChange(fn) { listeners.add(fn); },
+    getUser() { return user; },
+
+    async signInGoogle() {
+      ok(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } }));
+    },
+    async signInEmail(email) {
+      ok(await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo } }));
+    },
+    async verifyCode(email, token) {
+      ok(await sb.auth.verifyOtp({ email, token, type: 'email' }));
+    },
+    async signOut() { await sb.auth.signOut(); user = null; emit(); },
+
+    async saveProfile(data) {
+      if (!user) throw new Error('Sessão expirada');
+      ok(await sb.from('profiles').upsert({ id: user.id, avatar_url: user.avatar_url || null, ...data }));
+      const { data: { session } } = await sb.auth.getSession();
+      await loadUser(session);
+    },
+
+    async feed({ from, to }) {
+      const [rides, requests] = await Promise.all([
+        sb.from('rides').select(RIDE_SEL).eq('status', 'active').gte('date', from).lte('date', to)
+          .order('date').order('time'),
+        sb.from('requests').select(REQ_SEL).gte('date', from).lte('date', to)
+          .order('date').order('time_from'),
+      ]);
+      return { rides: ok(rides), requests: ok(requests) };
+    },
+
+    async getRide(id) {
+      return ok(await sb.from('rides').select(RIDE_SEL).eq('id', id).eq('status', 'active').maybeSingle());
+    },
+
+    async createRides(list) {
+      const u = need();
+      const rows = ok(await sb.from('rides').insert(list.map((r) => ({ ...r, driver_id: u.id }))).select('id, date, time'));
+      return rows.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).map((r) => r.id);
+    },
+
+    async cancelRide(id, { all = false } = {}) {
+      const u = need();
+      const r = ok(await sb.from('rides').select('id, group_id, date').eq('id', id).single());
+      let q = sb.from('rides').update({ status: 'cancelled' }).eq('driver_id', u.id);
+      q = all && r.group_id ? q.eq('group_id', r.group_id).gte('date', r.date) : q.eq('id', id);
+      ok(await q);
+    },
+
+    async createRequest(q) {
+      const u = need();
+      return ok(await sb.from('requests').insert({ ...q, user_id: u.id }).select('id').single()).id;
+    },
+    async deleteRequest(id) {
+      const u = need();
+      ok(await sb.from('requests').delete().eq('id', id).eq('user_id', u.id));
+    },
+
+    async bookSeat(rideId, message = null) {
+      const u = need();
+      const existing = ok(await sb.from('bookings').select('id, status')
+        .eq('ride_id', rideId).eq('passenger_id', u.id).maybeSingle());
+      if (existing) {
+        if (existing.status !== 'cancelled') throw new Error('Você já pediu lugar nessa carona');
+        ok(await sb.from('bookings').update({ status: 'pending', message }).eq('id', existing.id));
+      } else {
+        ok(await sb.from('bookings').insert({ ride_id: rideId, passenger_id: u.id, message }));
+      }
+    },
+    async setBookingStatus(id, status) {
+      need();
+      ok(await sb.from('bookings').update({ status }).eq('id', id));
+    },
+    async cancelBooking(id) {
+      need();
+      ok(await sb.from('bookings').update({ status: 'cancelled' }).eq('id', id));
+    },
+
+    async myTrips() {
+      const u = need();
+      const t = ymd(new Date());
+      const [driving, riding, requests] = await Promise.all([
+        sb.from('rides').select(RIDE_SEL).eq('driver_id', u.id).eq('status', 'active').gte('date', t)
+          .order('date').order('time'),
+        sb.from('bookings').select(`*, ride:rides!bookings_ride_id_fkey(${RIDE_SEL})`)
+          .eq('passenger_id', u.id).neq('status', 'cancelled'),
+        sb.from('requests').select(REQ_SEL).eq('user_id', u.id).gte('date', t).order('date').order('time_from'),
+      ]);
+      return {
+        driving: ok(driving),
+        riding: ok(riding).filter((b) => b.ride && b.ride.status === 'active' && b.ride.date >= t),
+        requests: ok(requests),
+      };
+    },
+  };
+}

@@ -1,0 +1,10 @@
+{
+  "name": "bora-caronas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Caronas solidárias entre estudantes de Panambi e Ijuí",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  }
+}
