@@ -22,6 +22,16 @@ Abra http://localhost:5173. O terminal também mostra um endereço `http://192.1
 Sem configuração, o app roda em **modo demonstração**: os dados ficam só no navegador, com caronas de exemplo.
 Em **Perfil → Entrar como outra pessoa** dá para testar os dois lados (motorista e passageiro).
 
+## Testes
+
+Casos de uso, histórias de usuário e regras de negócio estão em [`docs/casos-de-uso.md`](docs/casos-de-uso.md).
+
+```bash
+npm install          # uma vez (instala o Postgres em memória usado nos testes)
+npm test             # regras de negócio: modo demonstração + banco real (schema.sql)
+npm run test:e2e     # cenários no navegador (Edge ou Chrome), em tela de celular
+```
+
 ## Colocar no ar para o grupo (grátis)
 
 ### 1. Banco de dados e login: Supabase
@@ -49,11 +59,14 @@ Precisa ser **https** (todas essas opções são) para o app poder ser instalado
 index.html              página única
 css/style.css           visual (mobile first, tema claro e escuro)
 js/app.js               telas, navegação e ações
+js/rules.js             regras de negócio compartilhadas
 js/store.js             escolhe a fonte de dados
 js/store-local.js       modo demonstração (localStorage)
 js/store-supabase.js    modo real (Supabase)
 js/config.js            chaves do Supabase e nome do app
-supabase/schema.sql     tabelas e regras de segurança
+supabase/schema.sql     tabelas, regras de segurança e regras de negócio
+docs/casos-de-uso.md    casos de uso, histórias de usuário e validação
+tests/                  testes de regras (modo demo e banco) e de ponta a ponta
 sw.js, manifest.webmanifest, icons/   PWA (instalar na tela inicial)
 server.js               servidor local para testes
 ```

@@ -1,5 +1,6 @@
 import { api } from './store.js';
 import { CONFIG } from './config.js';
+import { departed, phoneDigits, LIST_GRACE_MIN } from './rules.js';
 
 const APP = CONFIG.APP_NAME || 'Bora';
 
@@ -47,10 +48,9 @@ const PLACES = {
 };
 const QUICK_TIMES = { PI: ['06:40', '07:00', '12:30', '17:30', '18:00'], IP: ['12:00', '17:00', '21:00', '22:30', '22:40'] };
 
-const at = (date, time) => { const d = parseYmd(date); const [h, m] = (time || '23:59').split(':').map(Number); d.setHours(h, m, 0, 0); return d.getTime(); };
 // Carona some da lista 20 min depois do horário de saída.
-const rideOver = (r) => at(r.date, r.time) < Date.now() - 20 * 60e3;
-const reqOver = (q) => at(q.date, q.time_to || q.time_from) < Date.now();
+const rideOver = (r) => departed(r.date, r.time, LIST_GRACE_MIN);
+const reqOver = (q) => departed(q.date, q.time_to || q.time_from);
 
 const accepted = (r) => (r.bookings || []).filter((b) => b.status === 'accepted');
 const pendings = (r) => (r.bookings || []).filter((b) => b.status === 'pending');
@@ -71,11 +71,12 @@ function avatar(p, size = 40) {
   return `<span class="av" style="--s:${size}px;--h:${hue(p?.id || p?.name)}" aria-hidden="true">${esc(initials(p?.name))}</span>`;
 }
 
-const phoneDigits = (p) => { let d = String(p || '').replace(/\D/g, ''); if (d && d.length <= 11) d = '55' + d; return d; };
-const waLink = (phone, text) => `https://wa.me/${phoneDigits(phone)}?text=${encodeURIComponent(text)}`;
+const waLink = (phone, text) => `https://wa.me/55${phoneDigits(phone)}?text=${encodeURIComponent(text)}`;
 const waShare = (text) => `https://wa.me/?text=${encodeURIComponent(text)}`;
 function formatPhone(v) {
-  const d = v.replace(/\D/g, '').slice(0, 11);
+  const raw = String(v || '');
+  // Colou com +55 ou 55 na frente? Remove o código do país.
+  const d = (raw.trim().startsWith('+') || raw.replace(/\D/g, '').length > 11 ? phoneDigits(raw) : raw.replace(/\D/g, '')).slice(0, 11);
   if (d.length <= 2) return d ? `(${d}` : '';
   if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
   if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
@@ -219,6 +220,7 @@ const state = {
   feed: null,
   trips: null,
   pending: 0,
+  newIds: new Set(),
   swapAnim: false,
 };
 let view = '';
@@ -234,11 +236,30 @@ function setDir(d) { state.dir = d; sessionStorage.setItem('bora_dir', d); }
 
 async function loadFeed() {
   const from = today(), to = ymd(addDays(new Date(), 13));
-  state.feed = await api.feed({ from, to });
-  const u = me();
-  state.pending = state.feed.rides
-    .filter((r) => r.driver_id === u?.id && !rideOver(r))
-    .reduce((n, r) => n + pendings(r).length, 0);
+  const [feed, trips] = await Promise.all([api.feed({ from, to }), api.myTrips()]);
+  state.feed = feed;
+  state.trips = trips;
+  state.pending = badgeCount(trips);
+}
+
+/* Novidades para o passageiro: pedido aceito, recusado ou carona cancelada.
+   Guardamos o último status visto de cada reserva para mostrar o número na aba Viagens. */
+const SEEN_KEY = 'bora_seen';
+const seenMap = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); } catch { return {}; } };
+const newsSig = (b) => (b.ride.status === 'cancelled' ? 'ride-cancelled' : b.status);
+const isNews = (b, seen) => newsSig(b) !== 'pending' && seen[b.id] !== newsSig(b);
+function badgeCount(t) {
+  if (!t) return 0;
+  const seen = seenMap();
+  const pend = t.driving.filter((r) => !rideOver(r)).reduce((n, r) => n + pendings(r).length, 0);
+  const news = t.riding.filter((b) => !rideOver(b.ride) && isNews(b, seen)).length;
+  return pend + news;
+}
+// Marca as novidades como vistas, mas mantém o destaque enquanto a pessoa está na tela.
+function takeNews(t) {
+  const seen = seenMap();
+  t.riding.forEach((b) => { if (isNews(b, seen)) state.newIds.add(b.id); seen[b.id] = newsSig(b); });
+  localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
 }
 
 function feedItems(kind, date = state.date) {
@@ -453,8 +474,12 @@ function rideDetail(r) {
   const when = `${dayLabel(r.date).toLowerCase()} (${dateShort(r.date)}) às ${r.time}`;
   const toDriver = (extra) => waLink(r.driver?.phone, `Oi, ${firstName(r.driver?.name)}! ${extra} Carona ${d.from} → ${d.to} ${when}.`);
 
+  const cancelled = r.status === 'cancelled';
+  const left_ = departed(r.date, r.time);
   let people = '';
-  if (mine) {
+  if (cancelled) {
+    people = '';
+  } else if (mine) {
     if (pend.length) {
       people += `<h4 class="sec">Pedindo lugar <span class="count">${pend.length}</span></h4>` +
         pend.map((b) => `<div class="person">
@@ -478,7 +503,15 @@ function rideDetail(r) {
   }
 
   let banner = '', actions = '';
-  if (mine) {
+  if (cancelled) {
+    banner = `<div class="banner no"><span class="em">🚫</span><div><b>Carona cancelada</b><small>${mine
+      ? 'Você cancelou esta carona.'
+      : `${esc(firstName(r.driver?.name))} cancelou esta carona. Procure outro horário ou publique um pedido.`}</small></div></div>`;
+    if (!mine) {
+      actions = `<button class="btn primary block lg" data-action="go-request">${icon('hand')} Pedir carona</button>
+        <a class="btn ghost block" href="${esc(toDriver('Vi que a carona foi cancelada.'))}" target="_blank" rel="noopener">${icon('chat')} Falar com ${esc(firstName(r.driver?.name))}</a>`;
+    }
+  } else if (mine) {
     actions = `<button class="btn wa block lg" data-action="share-ride" data-id="${esc(r.id)}">${icon('share')} Divulgar no grupo</button>
       <button class="btn danger-ghost block" data-action="cancel-ride" data-id="${esc(r.id)}">Cancelar carona</button>`;
   } else if (myB?.status === 'pending') {
@@ -492,6 +525,9 @@ function rideDetail(r) {
   } else if (myB?.status === 'rejected') {
     banner = `<div class="banner no"><span class="em">😕</span><div><b>Não deu dessa vez</b><small>O motorista não pôde te levar. Veja outros horários ou publique um pedido.</small></div></div>`;
     actions = `<button class="btn soft block lg" data-action="go-request">${icon('hand')} Pedir carona</button>`;
+  } else if (left_) {
+    actions = `<button class="btn block lg" disabled>Essa carona já saiu</button>
+      <button class="btn soft block" data-action="go-request">${icon('hand')} Pedir carona em outro horário</button>`;
   } else if (left > 0) {
     actions = `<button class="btn primary block lg" data-action="book" data-id="${esc(r.id)}">Pedir lugar · ${money(r.price)}</button>
       <a class="btn ghost block" href="${esc(toDriver('Vi tua carona no ' + APP + ' e queria tirar uma dúvida.'))}" target="_blank" rel="noopener">${icon('chat')} Perguntar antes no WhatsApp</a>`;
@@ -503,7 +539,7 @@ function rideDetail(r) {
   return `
     <div class="sd-head">
       <div><p class="eyebrow">${esc(dayLabel(r.date, true))}</p><h2>${d.from} → ${d.to}</h2></div>
-      <button class="icon-btn" data-action="share-ride" data-id="${esc(r.id)}" aria-label="Compartilhar">${icon('share')}</button>
+      ${cancelled ? '' : `<button class="icon-btn" data-action="share-ride" data-id="${esc(r.id)}" aria-label="Compartilhar">${icon('share')}</button>`}
     </div>
     <div class="timeline">
       <div class="tl-row"><span class="tl-time">${esc(r.time)}</span><i class="tl-dot"></i>
@@ -800,13 +836,19 @@ function tripCard({ kind, r, b }) {
   const d = DIRS[r.direction];
   const acc = accepted(r).length;
   const pend = pendings(r).length;
+  const cancelled = r.status === 'cancelled';
   const sub = kind === 'drive'
     ? `Você dirige · ${acc}/${r.seats} confirmados${pend ? ` · <span class="amber-t">${pend} ${pend > 1 ? 'pedidos' : 'pedido'}</span>` : ''}`
-    : `Com ${esc(firstName(r.driver?.name))} · saída: ${esc(r.meeting_point)}`;
-  return `<article class="card trip" data-action="open-ride" data-id="${esc(r.id)}" tabindex="0" role="button">
+    : cancelled
+      ? `${esc(firstName(r.driver?.name))} cancelou esta carona`
+      : `Com ${esc(firstName(r.driver?.name))} · saída: ${esc(r.meeting_point)}`;
+  const tag = kind === 'drive' ? '<span class="tag brand">Motorista</span>'
+    : cancelled ? '<span class="tag red">Cancelada</span>' : statusTag(b.status);
+  const isNew = kind === 'ride' && state.newIds.has(b.id);
+  return `<article class="card trip ${cancelled ? 'cancelled' : ''} ${isNew ? 'new' : ''}" data-action="open-ride" data-id="${esc(r.id)}" tabindex="0" role="button">
     <div class="trip-date"><small>${r.date === today() ? 'Hoje' : WD_SHORT[dt.getDay()]}</small><b>${dt.getDate()}</b></div>
     <div class="who"><b>${esc(r.time)} · ${d.from} → ${d.to}</b><small>${sub}</small></div>
-    ${kind === 'drive' ? '<span class="tag brand">Motorista</span>' : statusTag(b.status)}
+    ${tag}
   </article>`;
 }
 
@@ -832,7 +874,8 @@ function paintTrips() {
   }
   const driving = t.driving.filter((r) => !rideOver(r));
   const pend = driving.flatMap((r) => pendings(r).map((b) => ({ r, b })));
-  state.pending = pend.length;
+  takeNews(t);
+  state.pending = badgeCount(t);
   const upcoming = [
     ...driving.map((r) => ({ kind: 'drive', r })),
     ...t.riding.filter((b) => !rideOver(b.ride)).map((b) => ({ kind: 'ride', r: b.ride, b })),
@@ -854,6 +897,7 @@ function paintTrips() {
 
 async function renderTrips() {
   view = 'trips';
+  state.newIds = new Set();
   paintTrips();
   try {
     state.trips = await api.myTrips();
@@ -902,6 +946,10 @@ const LOGIN_ART = `<svg class="login-svg" viewBox="0 0 320 210" aria-hidden="tru
   </g>
 </svg>`;
 
+const GOOGLE_BTN = `<button class="btn google block lg" data-action="google-login">
+  <svg class="ic" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+  Entrar com Google</button>`;
+
 function renderLogin(step = null) {
   view = 'login';
   const local = api.mode === 'local';
@@ -915,13 +963,11 @@ function renderLogin(step = null) {
       <button class="btn ghost block" type="button" data-action="login-back">Usar outro e-mail</button>
     </form>`;
   } else if (local) {
-    body = `<button class="btn primary block lg" data-action="local-start">Começar</button>
-      <button class="btn ghost block" data-action="demo-login">Explorar como usuário de teste</button>
-      <p class="tiny">Modo demonstração: os dados ficam salvos só neste navegador.</p>`;
+    body = `${GOOGLE_BTN}<div class="divider">ou</div>
+      <button class="btn soft block lg" data-action="local-start">Criar perfil sem Google</button>
+      <p class="tiny">Modo demonstração: o login com Google é simulado e os dados ficam só neste navegador.</p>`;
   } else {
-    body = `${CONFIG.GOOGLE_LOGIN ? `<button class="btn google block lg" data-action="google-login">
-        <svg class="ic" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
-        Entrar com Google</button><div class="divider">ou</div>` : ''}
+    body = `${CONFIG.GOOGLE_LOGIN ? `${GOOGLE_BTN}<div class="divider">ou</div>` : ''}
       <form id="emailForm" class="form-plain">
         <input type="email" name="email" required autocomplete="email" placeholder="seu@email.com" aria-label="E-mail">
         <button class="btn primary block lg" type="submit">Entrar com e-mail</button>
@@ -1194,7 +1240,22 @@ const actions = {
     const ok = await choose({ title: 'Restaurar dados de exemplo?', text: 'Apaga tudo o que foi criado neste navegador e volta às caronas de exemplo.', options: [{ label: 'Restaurar', value: true, cls: 'danger' }] });
     if (ok) { await api.resetDemo(); state.feed = null; state.trips = null; location.hash = '#/'; route(); }
   },
-  async 'google-login'() { await api.signInGoogle(); },
+  async 'google-login'() {
+    if (api.mode !== 'local') return api.signInGoogle();
+    // Demonstração: simula a escolha de conta do Google com os perfis de teste.
+    const id = await choose({
+      title: 'Entrar com Google (simulação)',
+      text: 'No app publicado, aqui abre a tela de contas do Google. Na demonstração, escolha um perfil de teste ou crie um novo.',
+      options: [
+        ...api.demoUsers().map((p) => ({ value: p.id, cls: 'soft person-opt', html: `${avatar(p, 32)}<span>${esc(p.name)}<small>${esc(p.course)}</small></span>` })),
+        { value: '__new', cls: 'soft', label: 'Usar outra conta (criar perfil)' },
+      ],
+    });
+    if (!id) return;
+    state.feed = null; state.trips = null;
+    if (id === '__new') await api.startLocal(); else await api.signInAs(id);
+    route();
+  },
   'login-back'() { renderLogin(); },
 };
 
@@ -1241,7 +1302,7 @@ document.addEventListener('click', async (e) => {
   if (el.getAttribute('aria-busy') === 'true') return;
   el.setAttribute('aria-busy', 'true');
   try { await fn(el, e); }
-  catch (err) { console.error(err); vibrate([20, 40, 20]); toast(err.message || 'Algo deu errado', 'err'); }
+  catch (err) { console.warn(err); vibrate([20, 40, 20]); toast(err.message || 'Algo deu errado', 'err'); }
   finally { el.removeAttribute('aria-busy'); }
 });
 
@@ -1279,6 +1340,8 @@ document.addEventListener('input', (e) => {
 /* ============================== inicialização ============================== */
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; });
+window.addEventListener('offline', () => toast('Sem internet. O que você vê pode estar desatualizado.', 'err'));
+window.addEventListener('online', () => { toast('Conexão de volta ✅'); refresh(); });
 window.addEventListener('hashchange', async () => {
   navigated = true;
   closeAllSheets();

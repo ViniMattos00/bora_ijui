@@ -1,6 +1,8 @@
 // Modo demonstração: todos os dados ficam no localStorage deste navegador.
 // Tem a mesma interface do store-supabase.js, então o app não sabe a diferença.
 
+import { checkRide, checkRequest, conflicts, departed, validPhone } from './rules.js';
+
 const DB_KEY = 'bora_db_v1';
 const ME_KEY = 'bora_me';
 
@@ -55,7 +57,7 @@ function seed() {
   ride('demo-carla', 0, 'IP', '16:50', 'UNIJUÍ', 'Centro', 2, 10, 'Vou sair antes da última aula hoje.');
   r = ride('demo-fe', 0, 'PI', '18:00', 'Centro', 'UNIJUÍ', 3, 10);
   book(r, 'demo-gabriel');
-  book(r, 'demo-bruno', 'pending', 'Posso te esperar no posto?');
+  book(r, 'demo-ana', 'pending', 'Posso te esperar no posto?');
   r = ride('demo-gabriel', 0, 'IP', '22:40', 'UNIJUÍ – estacionamento', 'Centro', 2, 10);
   book(r, 'demo-ana');
   book(r, 'demo-fe');
@@ -102,13 +104,14 @@ export function createLocalStore() {
   };
 
   // Outra aba mudou os dados: recarrega.
-  window.addEventListener('storage', (e) => {
+  globalThis.addEventListener?.('storage', (e) => {
     if (e.key === DB_KEY) { db = load(); emit(); }
   });
 
   const prof = (id) => db.profiles.find((p) => p.id === id) || { id, name: 'Usuário', phone: '' };
   const me = () => (meId ? db.profiles.find((p) => p.id === meId) : null);
   const need = () => { if (!me()) throw new Error('Entre na sua conta primeiro'); return me(); };
+  const fail = (msg) => { throw new Error(msg); };
   const hydrateRide = (r) => ({
     ...r,
     driver: prof(r.driver_id),
@@ -116,6 +119,26 @@ export function createLocalStore() {
   });
   const byWhen = (a, b) => (a.date + (a.time || a.time_from)).localeCompare(b.date + (b.time || b.time_from));
   const today = () => ymd(new Date());
+  const rideOf = (id) => db.rides.find((r) => r.id === id);
+  const acceptedCount = (rideId) => db.bookings.filter((b) => b.ride_id === rideId && b.status === 'accepted').length;
+  const shortDate = (s) => s.split('-').reverse().slice(0, 2).join('/');
+
+  // Passageiro já tem lugar confirmado em outra carona no mesmo dia e sentido?
+  function confirmedElsewhere(userId, ride) {
+    return db.bookings.some((b) => {
+      if (b.passenger_id !== userId || b.status !== 'accepted' || b.ride_id === ride.id) return false;
+      const o = rideOf(b.ride_id);
+      return o && o.status === 'active' && o.date === ride.date && o.direction === ride.direction;
+    });
+  }
+  // Regras para entrar (ou voltar) na fila de uma carona.
+  function checkCanBook(userId, r) {
+    if (!r || r.status !== 'active') fail('Essa carona foi cancelada');
+    if (r.driver_id === userId) fail('Essa carona é sua');
+    if (departed(r.date, r.time)) fail('Essa carona já saiu');
+    if (acceptedCount(r.id) >= r.seats) fail('Carona lotada');
+    if (confirmedElsewhere(userId, r)) fail('Você já tem lugar confirmado em outra carona nesse dia e sentido');
+  }
 
   return {
     mode: 'local',
@@ -135,10 +158,14 @@ export function createLocalStore() {
     async signOut() { setMe(null); emit(); },
 
     async saveProfile(data) {
-      if (!meId) throw new Error('Sessão expirada');
+      if (!meId) fail('Sessão expirada');
+      const name = String(data.name || '').trim();
+      if (name.length < 2 || name.length > 60) fail('Digite seu nome');
+      if (!validPhone(data.phone)) fail('Confira o WhatsApp: precisa do DDD + número');
+      const row = { ...data, name };
       const existing = db.profiles.find((p) => p.id === meId);
-      if (existing) Object.assign(existing, data);
-      else db.profiles.push({ id: meId, avatar_url: null, created_at: nowIso(), ...data });
+      if (existing) Object.assign(existing, row);
+      else db.profiles.push({ id: meId, avatar_url: null, created_at: nowIso(), ...row });
       save();
     },
 
@@ -150,13 +177,22 @@ export function createLocalStore() {
       };
     },
 
+    // Devolve também caronas canceladas, para o passageiro saber o que aconteceu.
     async getRide(id) {
-      const r = db.rides.find((x) => x.id === id && x.status === 'active');
+      const r = rideOf(id);
       return r ? hydrateRide(r) : null;
     },
 
     async createRides(list) {
       const u = need();
+      if (!list.length) fail('Nenhuma data escolhida');
+      const mine = db.rides.filter((r) => r.driver_id === u.id && r.status === 'active');
+      for (const r of list) {
+        const err = checkRide(r);
+        if (err) fail(err);
+        const clash = mine.find((o) => conflicts(o, r)) || list.find((o) => o !== r && conflicts(o, r));
+        if (clash) fail(`Você já tem uma carona às ${clash.time} em ${shortDate(clash.date)}`);
+      }
       const ids = list.map((r) => {
         const row = { ...r, id: uid(), driver_id: u.id, status: 'active', created_at: nowIso() };
         db.rides.push(row);
@@ -168,8 +204,8 @@ export function createLocalStore() {
 
     async cancelRide(id, { all = false } = {}) {
       const u = need();
-      const r = db.rides.find((x) => x.id === id);
-      if (!r || r.driver_id !== u.id) throw new Error('Só o motorista pode cancelar');
+      const r = rideOf(id);
+      if (!r || r.driver_id !== u.id) fail('Só o motorista pode cancelar');
       db.rides
         .filter((x) => x.id === id || (all && r.group_id && x.group_id === r.group_id && x.date >= r.date))
         .forEach((x) => { x.status = 'cancelled'; });
@@ -178,6 +214,11 @@ export function createLocalStore() {
 
     async createRequest(q) {
       const u = need();
+      const err = checkRequest(q);
+      if (err) fail(err);
+      if (db.requests.some((x) => x.user_id === u.id && x.date === q.date && x.direction === q.direction)) {
+        fail('Você já tem um pedido nesse dia e sentido');
+      }
       const row = { ...q, id: uid(), user_id: u.id, created_at: nowIso() };
       db.requests.push(row);
       save();
@@ -192,38 +233,46 @@ export function createLocalStore() {
 
     async bookSeat(rideId, message = null) {
       const u = need();
-      const r = db.rides.find((x) => x.id === rideId && x.status === 'active');
-      if (!r) throw new Error('Essa carona não está mais disponível');
-      if (r.driver_id === u.id) throw new Error('Essa carona é sua');
-      const taken = db.bookings.filter((b) => b.ride_id === rideId && b.status === 'accepted').length;
-      if (taken >= r.seats) throw new Error('Carona lotada');
+      const r = rideOf(rideId);
       const existing = db.bookings.find((b) => b.ride_id === rideId && b.passenger_id === u.id);
-      if (existing) {
-        if (existing.status !== 'cancelled') throw new Error('Você já pediu lugar nessa carona');
-        Object.assign(existing, { status: 'pending', message });
-      } else {
-        db.bookings.push({ id: uid(), ride_id: rideId, passenger_id: u.id, status: 'pending', message, created_at: nowIso() });
-      }
+      if (existing?.status === 'pending' || existing?.status === 'accepted') fail('Você já pediu lugar nessa carona');
+      if (existing?.status === 'rejected') fail('O motorista não pôde te levar nessa carona');
+      checkCanBook(u.id, r);
+      if (existing) Object.assign(existing, { status: 'pending', message });
+      else db.bookings.push({ id: uid(), ride_id: rideId, passenger_id: u.id, status: 'pending', message, created_at: nowIso() });
       save();
     },
 
     async setBookingStatus(id, status) {
       const u = need();
+      if (!['accepted', 'rejected'].includes(status)) fail('Ação inválida');
       const b = db.bookings.find((x) => x.id === id);
-      const r = b && db.rides.find((x) => x.id === b.ride_id);
-      if (!r || r.driver_id !== u.id) throw new Error('Só o motorista pode responder');
-      if (status === 'accepted' && b.status !== 'accepted') {
-        const taken = db.bookings.filter((x) => x.ride_id === r.id && x.status === 'accepted').length;
-        if (taken >= r.seats) throw new Error('Carona lotada');
+      const r = b && rideOf(b.ride_id);
+      if (!r || r.driver_id !== u.id) fail('Só o motorista pode responder');
+      if (b.status !== 'pending') fail('Esse pedido já foi respondido ou cancelado');
+      if (status === 'accepted') {
+        if (r.status !== 'active') fail('Essa carona foi cancelada');
+        if (acceptedCount(r.id) >= r.seats) fail('Carona lotada');
+        if (confirmedElsewhere(b.passenger_id, r)) fail('Essa pessoa já confirmou lugar em outra carona nesse horário');
       }
       b.status = status;
+      if (status === 'accepted') {
+        // Lugar garantido: libera os outros pedidos dela no mesmo dia e sentido.
+        db.bookings.forEach((o) => {
+          const or = rideOf(o.ride_id);
+          if (o.id !== b.id && o.passenger_id === b.passenger_id && o.status === 'pending'
+              && or && or.date === r.date && or.direction === r.direction) o.status = 'cancelled';
+        });
+        db.requests = db.requests.filter((q) => !(q.user_id === b.passenger_id && q.date === r.date && q.direction === r.direction));
+      }
       save();
     },
 
     async cancelBooking(id) {
       const u = need();
       const b = db.bookings.find((x) => x.id === id && x.passenger_id === u.id);
-      if (!b) throw new Error('Pedido não encontrado');
+      if (!b) fail('Pedido não encontrado');
+      if (!['pending', 'accepted'].includes(b.status)) fail('Esse pedido não está mais ativo');
       b.status = 'cancelled';
       save();
     },
@@ -234,10 +283,11 @@ export function createLocalStore() {
       const driving = db.rides
         .filter((r) => r.driver_id === u.id && r.status === 'active' && r.date >= t)
         .sort(byWhen).map(hydrateRide);
+      // Inclui caronas canceladas pelo motorista, para o passageiro ficar sabendo.
       const riding = db.bookings
         .filter((b) => b.passenger_id === u.id && b.status !== 'cancelled')
-        .map((b) => ({ ...b, ride: db.rides.find((r) => r.id === b.ride_id) }))
-        .filter((b) => b.ride && b.ride.status === 'active' && b.ride.date >= t)
+        .map((b) => ({ ...b, ride: rideOf(b.ride_id) }))
+        .filter((b) => b.ride && b.ride.date >= t)
         .map((b) => ({ ...b, ride: hydrateRide(b.ride) }));
       const requests = db.requests
         .filter((q) => q.user_id === u.id && q.date >= t)

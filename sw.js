@@ -1,9 +1,9 @@
 // Service worker: deixa o app abrir rápido e funcionar como aplicativo instalado.
 // Estratégia "rede primeiro": sempre busca a versão nova; usa o cache só se estiver offline.
-const CACHE = 'bora-v1';
+const CACHE = 'bora-v2';
 const SHELL = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg',
-  'js/app.js', 'js/store.js', 'js/store-local.js', 'js/store-supabase.js', 'js/config.js',
+  'js/app.js', 'js/rules.js', 'js/store.js', 'js/store-local.js', 'js/store-supabase.js', 'js/config.js',
 ];
 
 self.addEventListener('install', (e) => {

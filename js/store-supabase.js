@@ -11,6 +11,7 @@ const REQ_SEL = '*, user:profiles!requests_user_id_fkey(*)';
 
 function friendly(error) {
   const msg = error?.message || 'Erro de conexão';
+  if (/duplicate key.*requests/i.test(msg)) return 'Você já tem um pedido nesse dia e sentido';
   if (/duplicate key/i.test(msg)) return 'Você já pediu lugar nessa carona';
   if (/row-level security/i.test(msg)) return 'Você não tem permissão para isso';
   if (/Failed to fetch|NetworkError/i.test(msg)) return 'Sem conexão. Tente de novo.';
@@ -90,7 +91,8 @@ export function createSupabaseStore(cfg) {
     },
 
     async getRide(id) {
-      return ok(await sb.from('rides').select(RIDE_SEL).eq('id', id).eq('status', 'active').maybeSingle());
+      // Devolve também caronas canceladas, para o passageiro saber o que aconteceu.
+      return ok(await sb.from('rides').select(RIDE_SEL).eq('id', id).maybeSingle());
     },
 
     async createRides(list) {
@@ -121,6 +123,7 @@ export function createSupabaseStore(cfg) {
       const existing = ok(await sb.from('bookings').select('id, status')
         .eq('ride_id', rideId).eq('passenger_id', u.id).maybeSingle());
       if (existing) {
+        if (existing.status === 'rejected') throw new Error('O motorista não pôde te levar nessa carona');
         if (existing.status !== 'cancelled') throw new Error('Você já pediu lugar nessa carona');
         ok(await sb.from('bookings').update({ status: 'pending', message }).eq('id', existing.id));
       } else {
@@ -148,7 +151,7 @@ export function createSupabaseStore(cfg) {
       ]);
       return {
         driving: ok(driving),
-        riding: ok(riding).filter((b) => b.ride && b.ride.status === 'active' && b.ride.date >= t),
+        riding: ok(riding).filter((b) => b.ride && b.ride.date >= t),
         requests: ok(requests),
       };
     },

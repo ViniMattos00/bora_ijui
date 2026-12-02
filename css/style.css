@@ -184,7 +184,11 @@ h1, h2, h3, h4 { letter-spacing: -.01em; }
 .tag.brand { background: var(--brand-50); color: var(--brand-text); }
 .tag.amber { background: var(--amber-50); color: var(--amber-text); }
 .tag.muted { background: var(--line); color: var(--muted); }
+.tag.red { background: var(--red-50); color: var(--red); }
 .amber-t { color: var(--amber-text); font-weight: 650; }
+.card.trip.cancelled .trip-date { background: var(--red-50); color: var(--red); }
+.card.trip.cancelled .who b { text-decoration: line-through; text-decoration-color: var(--muted); }
+.card.new { box-shadow: 0 0 0 2px var(--brand), var(--elev); }
 
 .req-top { display: flex; gap: 12px; align-items: center; }
 .req-line { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; color: var(--ink-2); font-size: 15px; }
@@ -436,7 +440,9 @@ input.code { letter-spacing: .3em; }
 .trip-date small { display: block; font-size: 11px; font-weight: 750; text-transform: uppercase; }
 .trip-date b { font-size: 22px; line-height: 1.1; }
 .pend { display: flex; gap: 12px; align-items: center; }
-.pend .msg { font-style: italic; white-space: normal; }
+.pend .msg { font-style: italic; }
+/* Em telas pequenas, data e trajeto quebram linha em vez de serem cortados. */
+.pend .who small, .card.trip .who small { white-space: normal; }
 
 .profile-hero { text-align: center; padding: calc(var(--safe-t) + 34px) 20px 14px; display: grid; justify-items: center; }
 .profile-hero h1 { margin: 12px 0 0; font-size: 23px; }
